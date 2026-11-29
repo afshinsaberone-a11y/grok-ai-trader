@@ -297,3 +297,36 @@ def test_jetta_empty_response_exhaustion_fails_closed(tmp_path: Path, monkeypatc
         ingestor._download("https://example.invalid/day", tmp_path / "empty.json", day=day)
     assert len(calls) == 2
     assert not (tmp_path / "empty.json").exists()
+
+
+def test_download_range_continues_and_caches_later_days_after_source_failure(tmp_path: Path, monkeypatch):
+    """A failed trading day must not prevent later real source days from being cached."""
+    from research.real_data import dukascopy_ingest
+
+    ingestor = DukascopyM1Ingestor(
+        tmp_path, retries=1, workers=1, batch_size=1, batch_pause=0,
+    )
+    failed_day = pd.Timestamp("2026-01-06").date()
+
+    def fake_jetta(_url, destination, *, day, force=False):
+        if day == failed_day:
+            raise DukascopyIngestError("simulated JETTA 503")
+        destination.write_bytes(b'{"verified_source_fixture":true}')
+        return True
+
+    def fake_bi5(_destination, *, day, force=False):
+        raise DukascopyIngestError("simulated BI5 503")
+
+    monkeypatch.setattr(ingestor, "_download", fake_jetta)
+    monkeypatch.setattr(ingestor, "_download_legacy", fake_bi5)
+
+    with pytest.raises(DukascopyIngestError, match="failed to download 1 weekday"):
+        ingestor.download_range(
+            pd.Timestamp("2026-01-05").date(),
+            pd.Timestamp("2026-01-08").date(),
+        )
+
+    raw_dir = tmp_path / "raw" / "EURUSD" / "m1"
+    assert (raw_dir / "2026-01-05.json").is_file()
+    assert not (raw_dir / "2026-01-06.json").exists()
+    assert (raw_dir / "2026-01-07.json").is_file()
