@@ -239,6 +239,7 @@ class DukascopyM1Ingestor:
             raise ValueError("end must be after start")
 
         downloaded: list[DownloadedDay] = []
+        failures: dict[date, str] = {}
         days = []
         current = start
         while current < end:
@@ -284,13 +285,36 @@ class DukascopyM1Ingestor:
             with ThreadPoolExecutor(max_workers=self.workers) as executor:
                 futures = {executor.submit(fetch, day): day for day in batch}
                 for future in as_completed(futures):
-                    downloaded_day = future.result()
+                    day = futures[future]
+                    try:
+                        downloaded_day = future.result()
+                    except DukascopyIngestError as exc:
+                        # Keep processing later days. Successful raw files are saved
+                        # to the run cache even when another trading day is down.
+                        # The final fail-closed check below prevents incomplete data
+                        # from reaching normalization or OOS evaluation.
+                        failures[day] = str(exc)
+                        LOGGER.error(
+                            "Dukascopy day %s unavailable after retries; continuing so other "
+                            "real source days can be cached: %s",
+                            day.isoformat(), exc,
+                        )
+                        continue
                     if downloaded_day is not None:
                         downloaded.append(downloaded_day)
             if batch_start + self.batch_size < len(days) and self.batch_pause > 0:
                 time.sleep(self.batch_pause)
 
         downloaded.sort(key=lambda item: item.day)
+        if failures:
+            details = "; ".join(
+                f"{day.isoformat()}: {message}"
+                for day, message in sorted(failures.items())[:5]
+            )
+            raise DukascopyIngestError(
+                f"REAL_DATA_REQUIRED: failed to download {len(failures)} weekday(s); "
+                f"no incomplete dataset will be built. First failures: {details}"
+            )
         if not downloaded:
             raise DukascopyIngestError("REAL_DATA_REQUIRED: no real Dukascopy files were downloaded")
         return downloaded
