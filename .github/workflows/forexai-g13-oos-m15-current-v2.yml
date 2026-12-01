@@ -140,7 +140,7 @@ jobs:
           path: data/real/raw/EURUSD/m1
           key: dukascopy-eurusd-m1-v1-${{ hashFiles('research/real_data/dukascopy_ingest.py') }}-${{ github.run_id }}
           restore-keys: |
-            dukascopy-eurusd-m1-v1-${{ hashFiles('research/real_data/dukascopy_ingest.py') }}-
+            dukascopy-eurusd-m1-v1-
 
       - name: Download and validate canonical REAL Dukascopy EURUSD M1 through latest complete UTC day
         run: |
