@@ -79,8 +79,9 @@ class DukascopyM1Ingestor:
         )
 
     @staticmethod
-    def _is_weekend(day: date) -> bool:
-        return day.weekday() >= 5
+    def _is_saturday(day: date) -> bool:
+        """Saturday is closed; Sunday is included because FX reopens Sunday evening UTC."""
+        return day.weekday() == 5
 
     @staticmethod
     def legacy_url_for(day: date) -> str:
@@ -121,8 +122,8 @@ class DukascopyM1Ingestor:
             except HTTPError as exc:
                 last_error = exc
                 if exc.code == 404:
-                    if self._is_weekend(day):
-                        LOGGER.info("No JETTA source for weekend %s", day.isoformat())
+                    if self._is_saturday(day):
+                        LOGGER.info("No JETTA source on Saturday %s", day.isoformat())
                         if tmp.exists():
                             tmp.unlink()
                         return False
@@ -170,9 +171,9 @@ class DukascopyM1Ingestor:
                 )
                 time.sleep(delay)
 
-        if self._is_weekend(day):
+        if self._is_saturday(day):
             LOGGER.warning(
-                "JETTA unavailable after retries for weekend %s; recording as non-trading day",
+                "JETTA unavailable after retries for Saturday %s; recording as non-trading day",
                 day.isoformat(),
             )
             return False
@@ -214,7 +215,7 @@ class DukascopyM1Ingestor:
                 if exc.code == 404:
                     if tmp.exists():
                         tmp.unlink()
-                    if self._is_weekend(day):
+                    if self._is_saturday(day):
                         return False
                     raise DukascopyIngestError(
                         f"REAL_DATA_REQUIRED: Dukascopy BI5 returned 404 for weekday "
@@ -253,10 +254,9 @@ class DukascopyM1Ingestor:
         days = []
         current = start
         while current < end:
-            # Dukascopy has no trading candles on Saturday/Sunday. Do not issue
-            # network requests for weekends: this keeps resume runs fast and
-            # avoids spending retry budget on expected non-trading days.
-            if not self._is_weekend(current):
+            # Saturday is fully closed. Sunday is included because the FX market
+            # reopens Sunday evening; a missing Sunday response must fail closed.
+            if not self._is_saturday(current):
                 days.append(current)
             current += timedelta(days=1)
 
@@ -286,7 +286,7 @@ class DukascopyM1Ingestor:
                 )
 
         # CI uses bounded batches plus resume-cache behavior so long historical pulls
-        # remain restartable without turning expected weekend gaps into network retries.
+        # remain restartable without turning expected Saturday gaps into network retries.
         # Download in small batches with bounded concurrency and a short pause.
         # This mirrors common Dukascopy client behavior and reduces the chance of
         # sustained transport resets while preserving resumability via raw cache.
@@ -415,7 +415,7 @@ class DukascopyM1Ingestor:
         for item in files:
             frame = self.decode_m1(item.path, item.day)
             if frame.empty:
-                if self._is_weekend(item.day):
+                if self._is_saturday(item.day):
                     continue
                 raise DukascopyIngestError(
                     f"REAL_DATA_REQUIRED: empty real M1 response on weekday {item.day.isoformat()}"
