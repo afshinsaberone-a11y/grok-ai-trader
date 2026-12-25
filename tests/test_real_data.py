@@ -333,6 +333,7 @@ def test_download_range_continues_and_caches_later_days_after_source_failure(tmp
 
 
 def test_jetta_request_uses_live_chart_origin_and_referer_headers(tmp_path: Path, monkeypatch):
+    """Guard the live chart request context required by Dukascopy JETTA v1."""
     from research.real_data import dukascopy_ingest
 
     class FakeResponse:
