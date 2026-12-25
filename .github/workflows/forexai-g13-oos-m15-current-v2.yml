@@ -228,7 +228,10 @@ jobs:
           d=pd.read_csv(src,parse_dates=['timestamp'])
           d['timestamp']=pd.to_datetime(d['timestamp'],utc=True)
           m15=resample_ohlcv(d,'15min',symbol='EURUSD',source='Dukascopy')
-          report=validate_ohlcv(m15,symbol='EURUSD',timeframe='M15')
+          report=validate_ohlcv(
+              m15, symbol='EURUSD', timeframe='M15',
+              require_complete_bars=True,
+          )
           if report.status != 'PASS':
               raise SystemExit(f'REAL_DATA_REQUIRED: M15 validation failed: {report.to_dict()}')
           out=Path(f"data/real/normalized/EURUSD_M15_20250101_{os.environ['END_TAG']}.csv")
