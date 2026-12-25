@@ -46,8 +46,8 @@ def _good() -> dict:
             },
             "oos": {
                 "run_id": 1003,
-                "workflow_name": "ForexAI G13 OOS M15 Current",
-                "workflow_id": 356162316,
+                "workflow_name": "ForexAI G13 OOS M15 Current V2",
+                "workflow_id": 414876850,
                 "head_branch": "main",
                 "conclusion": "success",
                 "head_sha": "target-sha",
@@ -180,3 +180,13 @@ def test_wrong_workflow_identity_is_rejected():
     except AssertionError:
         return
     raise AssertionError("wrong producer workflow was accepted")
+
+def test_legacy_oos_workflow_identity_is_rejected():
+    p = _good()
+    p["sources"]["oos"]["workflow_name"] = "ForexAI G13 OOS M15 Current"
+    p["sources"]["oos"]["workflow_id"] = 356162316
+    try:
+        gate.validate_provenance(p, "target-sha")
+    except AssertionError:
+        return
+    raise AssertionError("legacy OOS workflow identity was accepted")
