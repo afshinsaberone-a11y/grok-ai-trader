@@ -365,3 +365,29 @@ def test_jetta_request_uses_live_chart_origin_and_referer_headers(tmp_path: Path
     assert requests[0].get_header("Origin") == "https://chart.dukascopy.com"
     assert requests[0].get_header("Referer") == "https://chart.dukascopy.com"
     assert requests[0].get_header("Accept") == "application/json"
+
+def test_legacy_bi5_http_403_fails_without_retries(tmp_path: Path, monkeypatch):
+    """Forbidden BI5 responses are permanent for this request and must fail fast."""
+    from urllib.error import HTTPError
+    from research.real_data import dukascopy_ingest
+
+    calls = []
+
+    def forbidden_urlopen(request, timeout):
+        calls.append(request.full_url)
+        raise HTTPError(request.full_url, 403, "Forbidden", {}, None)
+
+    monkeypatch.setattr(dukascopy_ingest, "urlopen", forbidden_urlopen)
+    monkeypatch.setattr(
+        dukascopy_ingest.time,
+        "sleep",
+        lambda _delay: pytest.fail("non-retryable HTTP 403 must not sleep or retry"),
+    )
+    ingestor = DukascopyM1Ingestor(tmp_path, retries=8)
+    day = pd.Timestamp("2026-01-05").date()
+
+    with pytest.raises(DukascopyIngestError, match="Non-retryable Dukascopy BI5 HTTP 403"):
+        ingestor._download_legacy(tmp_path / "forbidden.bi5", day=day)
+
+    assert len(calls) == 1
+    assert not (tmp_path / "forbidden.bi5").exists()
