@@ -78,16 +78,47 @@ def test_missing_bars():
     assert report.missing_bars == 1
 
 
-def test_weekend_gap_is_not_reported_as_missing_intraday_bars():
-    before = pd.date_range("2026-01-09T23:55:00Z", periods=5, freq="min")
-    after = pd.date_range("2026-01-12T00:00:00Z", periods=5, freq="min")
+def test_weekend_gap_before_sunday_fx_reopen_is_not_missing():
+    # Friday 16:59 New York to Sunday 17:00 New York (winter UTC offset).
+    before = pd.date_range("2026-01-09T21:55:00Z", periods=5, freq="min")
+    after = pd.date_range("2026-01-11T22:00:00Z", periods=5, freq="min")
     left = fixture_m1(5)
     right = fixture_m1(5)
     left["timestamp"] = before
     right["timestamp"] = after
-    report = validate_ohlcv(pd.concat([left, right], ignore_index=True), symbol="EURUSD")
+    report = validate_ohlcv(
+        pd.concat([left, right], ignore_index=True), symbol="EURUSD",
+        require_complete_bars=True,
+    )
     assert report.missing_bars == 0
     assert report.status == "PASS"
+
+
+def test_missing_bars_after_sunday_fx_reopen_fail_closed():
+    # Friday 16:59 New York to Sunday 17:05 New York misses five live minutes.
+    before = pd.date_range("2026-01-09T21:55:00Z", periods=5, freq="min")
+    after = pd.date_range("2026-01-11T22:05:00Z", periods=5, freq="min")
+    left = fixture_m1(5)
+    right = fixture_m1(5)
+    left["timestamp"] = before
+    right["timestamp"] = after
+    report = validate_ohlcv(
+        pd.concat([left, right], ignore_index=True), symbol="EURUSD",
+        require_complete_bars=True,
+    )
+    assert report.missing_bars == 5
+    assert report.status == "FAIL"
+
+
+def test_eurusd_sunday_reopen_tracks_us_dst():
+    from research.real_data.validator import _is_eurusd_session_bar
+
+    # US daylight time: 17:00 New York is 21:00 UTC.
+    assert not _is_eurusd_session_bar(pd.Timestamp("2026-03-08T20:59:00Z"))
+    assert _is_eurusd_session_bar(pd.Timestamp("2026-03-08T21:00:00Z"))
+    # US standard time: 17:00 New York is 22:00 UTC.
+    assert not _is_eurusd_session_bar(pd.Timestamp("2026-11-01T21:59:00Z"))
+    assert _is_eurusd_session_bar(pd.Timestamp("2026-11-01T22:00:00Z"))
 
 
 def test_dukascopy_legacy_url_uses_zero_based_month():
@@ -330,3 +361,120 @@ def test_download_range_continues_and_caches_later_days_after_source_failure(tmp
     assert (raw_dir / "2026-01-05.json").is_file()
     assert not (raw_dir / "2026-01-06.json").exists()
     assert (raw_dir / "2026-01-07.json").is_file()
+
+
+def test_jetta_request_uses_live_chart_origin_and_referer_headers(tmp_path: Path, monkeypatch):
+    """Guard the live chart request context required by Dukascopy JETTA v1."""
+    from research.real_data import dukascopy_ingest
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    requests = []
+
+    def fake_urlopen(request, timeout):
+        requests.append(request)
+        return FakeResponse()
+
+    monkeypatch.setattr(dukascopy_ingest, "urlopen", fake_urlopen)
+    ingestor = DukascopyM1Ingestor(tmp_path, retries=1)
+    day = pd.Timestamp("2026-01-05").date()
+
+    assert ingestor._download(
+        DukascopyM1Ingestor.url_for(day),
+        tmp_path / "jetta-chart-origin.json",
+        day=day,
+    )
+    assert len(requests) == 1
+    assert requests[0].get_header("Origin") == "https://chart.dukascopy.com"
+    assert requests[0].get_header("Referer") == "https://chart.dukascopy.com"
+    assert requests[0].get_header("Accept") == "application/json"
+
+def test_legacy_bi5_http_403_fails_without_retries(tmp_path: Path, monkeypatch):
+    """Forbidden BI5 responses are permanent for this request and must fail fast."""
+    from urllib.error import HTTPError
+    from research.real_data import dukascopy_ingest
+
+    calls = []
+
+    def forbidden_urlopen(request, timeout):
+        calls.append(request.full_url)
+        raise HTTPError(request.full_url, 403, "Forbidden", {}, None)
+
+    monkeypatch.setattr(dukascopy_ingest, "urlopen", forbidden_urlopen)
+    monkeypatch.setattr(
+        dukascopy_ingest.time,
+        "sleep",
+        lambda _delay: pytest.fail("non-retryable HTTP 403 must not sleep or retry"),
+    )
+    ingestor = DukascopyM1Ingestor(tmp_path, retries=8)
+    day = pd.Timestamp("2026-01-05").date()
+
+    with pytest.raises(DukascopyIngestError, match="Non-retryable Dukascopy BI5 HTTP 403"):
+        ingestor._download_legacy(tmp_path / "forbidden.bi5", day=day)
+
+    assert len(calls) == 1
+    assert not (tmp_path / "forbidden.bi5").exists()
+
+def test_dukascopy_ingest_includes_sunday_fx_reopening(tmp_path: Path, monkeypatch):
+    """Sunday is a trading session after reopen and must not be skipped wholesale."""
+    ingestor = DukascopyM1Ingestor(
+        tmp_path, retries=1, workers=1, batch_size=10, batch_pause=0,
+    )
+    requested = []
+
+    def fake_jetta(_url, destination, *, day, force=False):
+        requested.append(day)
+        destination.write_bytes(b'{"verified_source_fixture":true}')
+        return True
+
+    monkeypatch.setattr(ingestor, "_download", fake_jetta)
+    monkeypatch.setattr(
+        ingestor, "_download_legacy",
+        lambda *_args, **_kwargs: pytest.fail("BI5 fallback should not be used"),
+    )
+
+    downloaded = ingestor.download_range(
+        pd.Timestamp("2026-01-02").date(),  # Friday
+        pd.Timestamp("2026-01-06").date(),  # Tuesday, exclusive
+    )
+    expected = [
+        pd.Timestamp("2026-01-02").date(),
+        pd.Timestamp("2026-01-04").date(),  # Sunday reopen
+        pd.Timestamp("2026-01-05").date(),
+    ]
+    assert requested == expected
+    assert [item.day for item in downloaded] == expected
+
+
+def test_dukascopy_missing_sunday_data_fails_closed(tmp_path: Path, monkeypatch):
+    """A missing Sunday feed must not be silently treated as a normal weekend."""
+    ingestor = DukascopyM1Ingestor(
+        tmp_path, retries=1, workers=1, batch_size=1, batch_pause=0,
+    )
+    sunday = pd.Timestamp("2026-01-04").date()
+
+    def fake_jetta(_url, destination, *, day, force=False):
+        if day == sunday:
+            raise DukascopyIngestError("simulated missing Sunday session")
+        destination.write_bytes(b'{"verified_source_fixture":true}')
+        return True
+
+    def fake_bi5(_destination, *, day, force=False):
+        raise DukascopyIngestError("simulated BI5 unavailable")
+
+    monkeypatch.setattr(ingestor, "_download", fake_jetta)
+    monkeypatch.setattr(ingestor, "_download_legacy", fake_bi5)
+
+    with pytest.raises(DukascopyIngestError, match="2026-01-04"):
+        ingestor.download_range(
+            pd.Timestamp("2026-01-02").date(),
+            pd.Timestamp("2026-01-06").date(),
+        )

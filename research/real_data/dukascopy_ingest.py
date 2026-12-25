@@ -79,8 +79,9 @@ class DukascopyM1Ingestor:
         )
 
     @staticmethod
-    def _is_weekend(day: date) -> bool:
-        return day.weekday() >= 5
+    def _is_saturday(day: date) -> bool:
+        """Saturday is closed; Sunday is included because FX reopens Sunday evening UTC."""
+        return day.weekday() == 5
 
     @staticmethod
     def legacy_url_for(day: date) -> str:
@@ -104,6 +105,10 @@ class DukascopyM1Ingestor:
                     headers={
                         "User-Agent": "ForexAI/0.1 real-data-ingestion",
                         "Accept": "application/json",
+                        # JETTA v1 began rejecting requests that lacked the live
+                        # chart origin/referrer; mirror the provider's chart context.
+                        "Origin": "https://chart.dukascopy.com",
+                        "Referer": "https://chart.dukascopy.com",
                     },
                 )
                 with urlopen(request, timeout=self.timeout) as response:
@@ -117,8 +122,8 @@ class DukascopyM1Ingestor:
             except HTTPError as exc:
                 last_error = exc
                 if exc.code == 404:
-                    if self._is_weekend(day):
-                        LOGGER.info("No JETTA source for weekend %s", day.isoformat())
+                    if self._is_saturday(day):
+                        LOGGER.info("No JETTA source on Saturday %s", day.isoformat())
                         if tmp.exists():
                             tmp.unlink()
                         return False
@@ -166,9 +171,9 @@ class DukascopyM1Ingestor:
                 )
                 time.sleep(delay)
 
-        if self._is_weekend(day):
+        if self._is_saturday(day):
             LOGGER.warning(
-                "JETTA unavailable after retries for weekend %s; recording as non-trading day",
+                "JETTA unavailable after retries for Saturday %s; recording as non-trading day",
                 day.isoformat(),
             )
             return False
@@ -210,11 +215,17 @@ class DukascopyM1Ingestor:
                 if exc.code == 404:
                     if tmp.exists():
                         tmp.unlink()
-                    if self._is_weekend(day):
+                    if self._is_saturday(day):
                         return False
                     raise DukascopyIngestError(
                         f"REAL_DATA_REQUIRED: Dukascopy BI5 returned 404 for weekday "
                         f"{day.isoformat()}: {url}"
+                    ) from exc
+                if exc.code not in TRANSIENT_HTTP_CODES:
+                    if tmp.exists():
+                        tmp.unlink()
+                    raise DukascopyIngestError(
+                        f"Non-retryable Dukascopy BI5 HTTP {exc.code}: {url}"
                     ) from exc
             except (URLError, TimeoutError, OSError, lzma.LZMAError, DukascopyIngestError) as exc:
                 last_error = exc
@@ -243,10 +254,9 @@ class DukascopyM1Ingestor:
         days = []
         current = start
         while current < end:
-            # Dukascopy has no trading candles on Saturday/Sunday. Do not issue
-            # network requests for weekends: this keeps resume runs fast and
-            # avoids spending retry budget on expected non-trading days.
-            if not self._is_weekend(current):
+            # Saturday is fully closed. Sunday is included because the FX market
+            # reopens Sunday evening; a missing Sunday response must fail closed.
+            if not self._is_saturday(current):
                 days.append(current)
             current += timedelta(days=1)
 
@@ -276,7 +286,7 @@ class DukascopyM1Ingestor:
                 )
 
         # CI uses bounded batches plus resume-cache behavior so long historical pulls
-        # remain restartable without turning expected weekend gaps into network retries.
+        # remain restartable without turning expected Saturday gaps into network retries.
         # Download in small batches with bounded concurrency and a short pause.
         # This mirrors common Dukascopy client behavior and reduces the chance of
         # sustained transport resets while preserving resumability via raw cache.
@@ -405,7 +415,7 @@ class DukascopyM1Ingestor:
         for item in files:
             frame = self.decode_m1(item.path, item.day)
             if frame.empty:
-                if self._is_weekend(item.day):
+                if self._is_saturday(item.day):
                     continue
                 raise DukascopyIngestError(
                     f"REAL_DATA_REQUIRED: empty real M1 response on weekday {item.day.isoformat()}"
@@ -416,7 +426,9 @@ class DukascopyM1Ingestor:
             raise DukascopyIngestError("REAL_DATA_REQUIRED: no non-empty real M1 data available")
 
         raw = pd.concat(frames, ignore_index=True)
-        report = validate_ohlcv(raw, symbol="EURUSD", timeframe="M1")
+        report = validate_ohlcv(
+            raw, symbol="EURUSD", timeframe="M1", require_complete_bars=True
+        )
         if report.status != "PASS":
             raise DukascopyIngestError(
                 f"REAL_DATA_REQUIRED: source validation failed: {report.to_dict()}"
@@ -435,7 +447,9 @@ class DukascopyM1Ingestor:
         source_hash = hashlib.sha256(
             "".join(f.sha256 for f in files).encode("ascii")
         ).hexdigest()
-        report = validate_ohlcv(m1, symbol="EURUSD", timeframe="M1")
+        report = validate_ohlcv(
+            m1, symbol="EURUSD", timeframe="M1", require_complete_bars=True
+        )
         if report.status != "PASS":
             raise DukascopyIngestError(
                 f"REAL_DATA_REQUIRED: normalized dataset failed validation: {report.to_dict()}"
@@ -530,7 +544,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"{(_parse_date(args.end) - timedelta(days=1)):%Y%m%d}.csv"
             )
             target.to_csv(out, index=False)
-            report = validate_ohlcv(target, symbol="EURUSD", timeframe=args.timeframe)
+            report = validate_ohlcv(
+                target, symbol="EURUSD", timeframe=args.timeframe,
+                require_complete_bars=True,
+            )
             if report.status != "PASS":
                 raise DukascopyIngestError(
                     f"REAL_DATA_REQUIRED: resampled dataset failed validation: {report.to_dict()}"

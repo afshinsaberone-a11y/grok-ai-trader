@@ -77,7 +77,7 @@ jobs:
 
           VALIDATION_RUN_ID="$(resolve_exact_run 'forexai-g13-validation-m15.yml' 'ForexAI G13 Validation M15')"
           ROBUSTNESS_RUN_ID="$(resolve_exact_run 'forexai-g13-robustness-m15.yml' 'ForexAI G13 Robustness M15')"
-          OOS_RUN_ID="$(resolve_exact_run 'forexai-g13-oos-m15-current.yml' 'ForexAI G13 OOS M15 Current')"
+          OOS_RUN_ID="$(resolve_exact_run 'forexai-g13-oos-m15-current-v2.yml' 'ForexAI G13 OOS M15 Current V2')"
           export VALIDATION_RUN_ID ROBUSTNESS_RUN_ID OOS_RUN_ID
 
           python - <<'PY'
@@ -88,7 +88,7 @@ jobs:
           checks={
             "validation": (int(os.environ["VALIDATION_RUN_ID"]), "g13-validation-m15", "g13-validation", "ForexAI G13 Validation M15", 355468598),
             "robustness": (int(os.environ["ROBUSTNESS_RUN_ID"]), "g13-robustness-m15", "g13-robustness", "ForexAI G13 Robustness M15", 355473409),
-            "oos": (int(os.environ["OOS_RUN_ID"]), "g13-oos-m15-2026-current", "G13 2026 OOS M15 Current", "ForexAI G13 OOS M15 Current", 356162316),
+            "oos": (int(os.environ["OOS_RUN_ID"]), "g13-oos-m15-2026-current", "G13 2026 OOS M15 Current", "ForexAI G13 OOS M15 Current V2", 414876850),
           }
           for key, (run_id, expected_artifact_name, expected_job_name, expected_workflow_name, expected_workflow_id) in checks.items():
               run=json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/runs/{run_id}'],text=True))
