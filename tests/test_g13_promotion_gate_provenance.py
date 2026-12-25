@@ -190,3 +190,50 @@ def test_legacy_oos_workflow_identity_is_rejected():
     except AssertionError:
         return
     raise AssertionError("legacy OOS workflow identity was accepted")
+
+def test_oos_verified_dataset_provenance_is_accepted():
+    gate.validate_oos_data_provenance({
+        "data_provenance": {
+            "status": "VERIFIED",
+            "symbol": "EURUSD",
+            "timeframe": "M15",
+            "source": "Dukascopy JETTA real M1 -> session-aware M15 resample",
+            "synthetic_data": False,
+            "dataset_sha256": "a" * 64,
+            "manifest_sha256": "b" * 64,
+            "source_hash": "c" * 64,
+            "parent_manifest_sha256": "d" * 64,
+            "parent_data_sha256": "e" * 64,
+        }
+    })
+
+
+def test_oos_missing_dataset_manifest_provenance_is_rejected():
+    oos = {"data_provenance": {"status": "MISSING_MANIFEST"}}
+    try:
+        gate.validate_oos_data_provenance(oos)
+    except AssertionError:
+        return
+    raise AssertionError("OOS without verified dataset provenance was accepted")
+
+
+def test_oos_wrong_dataset_hash_is_rejected():
+    oos = {
+        "data_provenance": {
+            "status": "VERIFIED",
+            "symbol": "EURUSD",
+            "timeframe": "M15",
+            "source": "Dukascopy",
+            "synthetic_data": False,
+            "dataset_sha256": "not-a-sha256",
+            "manifest_sha256": "b" * 64,
+            "source_hash": "c" * 64,
+            "parent_manifest_sha256": "d" * 64,
+            "parent_data_sha256": "e" * 64,
+        }
+    }
+    try:
+        gate.validate_oos_data_provenance(oos)
+    except AssertionError:
+        return
+    raise AssertionError("OOS with an invalid dataset hash was accepted")
