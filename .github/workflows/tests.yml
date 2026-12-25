@@ -64,8 +64,7 @@ jobs:
           Write-Output 'CONTROL_PLANE_POWERSHELL_DIAGNOSTICS_PARSE=PASS'
 
   real-data-smoke:
-    # Run a small real-provider smoke on explicitly labelled Dukascopy hardening PRs.
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'hardening') && contains(github.event.pull_request.head.ref, 'dukascopy')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -81,8 +80,8 @@ jobs:
           python -m research.real_data.dukascopy_ingest \
             --symbol EURUSD \
             --timeframe M1 \
-            --start "${{ inputs.start || '2026-08-07' }}" \
-            --end "${{ inputs.end || '2026-08-12' }}" \
+            --start "${{ inputs.start }}" \
+            --end "${{ inputs.end }}" \
             --output data/real \
             --validate \
             --manifest
@@ -109,4 +108,126 @@ jobs:
         with:
           name: real-eurusd-smoke-${{ inputs.start }}-${{ inputs.end }}
           path: data/real/normalized/
+          if-no-files-found: error
+
+  dukascopy-waf-probe:
+    # Isolated real-source diagnostic for Dukascopy's browser/WAF challenge path.
+    if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'hardening') && contains(github.event.pull_request.head.ref, 'dukascopy') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python validation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Install pinned WAF-aware Dukascopy client and Chromium
+        run: npx --yes dukascopy-node@1.52.0 --install-browser --with-deps
+      - name: Download real Sunday-reopen EURUSD M1 from Dukascopy
+        run: |
+          npx --yes dukascopy-node@1.52.0 \
+            -i eurusd \
+            -from 2026-08-09 \
+            -to 2026-08-10 \
+            -t m1 \
+            -f csv \
+            -v \
+            -vu units \
+            --batch-size 1 \
+            --batch-pause 2000 \
+            --retries 3 \
+            --retry-pause 1500 \
+            --retry-on-empty \
+            --debug \
+            --directory data/real/node_probe \
+            --file-name EURUSD_M1_20260809
+      - name: Validate real M1 and resample M5/M15 with ForexAI pipeline
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import pandas as pd
+          from research.real_data.manifest import build_manifest, sha256_file
+          from research.real_data.normalizer import canonicalize_ohlcv, resample_ohlcv
+          from research.real_data.validator import validate_ohlcv
+
+          raw_paths = sorted(Path("data/real/node_probe").glob("EURUSD_M1_20260809*.csv"))
+          if len(raw_paths) != 1 or not raw_paths[0].is_file():
+              raise SystemExit(f"REAL_DATA_REQUIRED: expected one raw CSV, found {raw_paths}")
+          raw_path = raw_paths[0]
+          raw = pd.read_csv(raw_path)
+          required = {"timestamp", "open", "high", "low", "close", "volume"}
+          missing = sorted(required - set(raw.columns))
+          if missing:
+              raise SystemExit(f"REAL_DATA_REQUIRED: missing columns {missing}")
+          raw["timestamp"] = pd.to_datetime(raw["timestamp"], unit="ms", utc=True, errors="raise")
+          raw["spread"] = float("nan")
+          m1 = canonicalize_ohlcv(raw, symbol="EURUSD", source="Dukascopy")
+          if m1.empty:
+              raise SystemExit("REAL_DATA_REQUIRED: WAF-aware client returned an empty M1 dataset")
+
+          expected_open = pd.Timestamp("2026-08-09T21:00:00Z")
+          first_ts = pd.Timestamp(m1["timestamp"].iloc[0])
+          last_ts = pd.Timestamp(m1["timestamp"].iloc[-1])
+          if first_ts != expected_open:
+              raise SystemExit(
+                  f"REAL_DATA_REQUIRED: Sunday session must start at {expected_open.isoformat()}, got {first_ts.isoformat()}"
+              )
+          if last_ts >= pd.Timestamp("2026-08-10T00:00:00Z"):
+              raise SystemExit("REAL_DATA_REQUIRED: Sunday probe crossed its exclusive UTC end boundary")
+
+          source_hash = sha256_file(raw_path)
+          m1_path = Path("data/real/normalized/EURUSD_M1_20260809_20260810.csv")
+          m1_path.parent.mkdir(parents=True, exist_ok=True)
+          m1.to_csv(m1_path, index=False)
+          m1_report = validate_ohlcv(
+              m1, symbol="EURUSD", timeframe="M1", require_complete_bars=True
+          )
+          if m1_report.status != "PASS":
+              raise SystemExit(f"REAL_DATA_REQUIRED: M1 quality failed: {m1_report.to_dict()}")
+          m1_manifest = build_manifest(
+              m1, dataset_id="20260809_20260810", symbol="EURUSD", timeframe="M1",
+              source="Dukascopy JETTA via pinned dukascopy-node@1.52.0 WAF-aware client",
+              source_hash=source_hash, quality_status=m1_report.status, dataset_path=m1_path,
+          )
+          m1_manifest_path = m1_path.with_suffix(".manifest.json")
+          m1_manifest_path.write_text(json.dumps(m1_manifest, indent=2, sort_keys=True), encoding="utf-8")
+
+          for timeframe, rule in (("M5", "5min"), ("M15", "15min")):
+              frame = resample_ohlcv(m1, rule, symbol="EURUSD", source="Dukascopy")
+              report = validate_ohlcv(
+                  frame, symbol="EURUSD", timeframe=timeframe, require_complete_bars=True
+              )
+              if report.status != "PASS":
+                  raise SystemExit(f"REAL_DATA_REQUIRED: {timeframe} quality failed: {report.to_dict()}")
+              out = Path(f"data/real/normalized/EURUSD_{timeframe}_20260809_20260810.csv")
+              frame.to_csv(out, index=False)
+              manifest = build_manifest(
+                  frame, dataset_id="20260809_20260810", symbol="EURUSD",
+                  timeframe=timeframe,
+                  source="Dukascopy JETTA via pinned dukascopy-node@1.52.0 WAF-aware client -> ForexAI resample",
+                  source_hash=source_hash, quality_status=report.status, dataset_path=out,
+              )
+              manifest["parent_manifest_sha256"] = sha256_file(m1_manifest_path)
+              manifest["parent_data_sha256"] = sha256_file(m1_path)
+              out.with_suffix(".manifest.json").write_text(
+                  json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+              )
+              print(timeframe, report.to_dict(), len(frame))
+
+          print("REAL_DUKASCOPY_WAF_PROBE_PASS", len(m1), first_ts.isoformat(), last_ts.isoformat())
+          PY
+      - name: Upload real-source WAF probe and lineage
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-eurusd-waf-probe-20260809
+          path: |
+            data/real/node_probe/
+            data/real/normalized/EURUSD_*_20260809_20260810.csv
+            data/real/normalized/EURUSD_*_20260809_20260810.manifest.json
           if-no-files-found: error
