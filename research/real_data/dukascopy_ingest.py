@@ -104,6 +104,10 @@ class DukascopyM1Ingestor:
                     headers={
                         "User-Agent": "ForexAI/0.1 real-data-ingestion",
                         "Accept": "application/json",
+                        # JETTA v1 began rejecting requests that lacked the live
+                        # chart origin/referrer; mirror the provider's chart context.
+                        "Origin": "https://chart.dukascopy.com",
+                        "Referer": "https://chart.dukascopy.com",
                     },
                 )
                 with urlopen(request, timeout=self.timeout) as response:
