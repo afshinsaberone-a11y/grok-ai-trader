@@ -220,6 +220,12 @@ class DukascopyM1Ingestor:
                         f"REAL_DATA_REQUIRED: Dukascopy BI5 returned 404 for weekday "
                         f"{day.isoformat()}: {url}"
                     ) from exc
+                if exc.code not in TRANSIENT_HTTP_CODES:
+                    if tmp.exists():
+                        tmp.unlink()
+                    raise DukascopyIngestError(
+                        f"Non-retryable Dukascopy BI5 HTTP {exc.code}: {url}"
+                    ) from exc
             except (URLError, TimeoutError, OSError, lzma.LZMAError, DukascopyIngestError) as exc:
                 last_error = exc
 
