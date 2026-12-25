@@ -391,3 +391,59 @@ def test_legacy_bi5_http_403_fails_without_retries(tmp_path: Path, monkeypatch):
 
     assert len(calls) == 1
     assert not (tmp_path / "forbidden.bi5").exists()
+
+def test_dukascopy_ingest_includes_sunday_fx_reopening(tmp_path: Path, monkeypatch):
+    """Sunday is a trading session after reopen and must not be skipped wholesale."""
+    ingestor = DukascopyM1Ingestor(
+        tmp_path, retries=1, workers=1, batch_size=10, batch_pause=0,
+    )
+    requested = []
+
+    def fake_jetta(_url, destination, *, day, force=False):
+        requested.append(day)
+        destination.write_bytes(b'{"verified_source_fixture":true}')
+        return True
+
+    monkeypatch.setattr(ingestor, "_download", fake_jetta)
+    monkeypatch.setattr(
+        ingestor, "_download_legacy",
+        lambda *_args, **_kwargs: pytest.fail("BI5 fallback should not be used"),
+    )
+
+    downloaded = ingestor.download_range(
+        pd.Timestamp("2026-01-02").date(),  # Friday
+        pd.Timestamp("2026-01-06").date(),  # Tuesday, exclusive
+    )
+    expected = [
+        pd.Timestamp("2026-01-02").date(),
+        pd.Timestamp("2026-01-04").date(),  # Sunday reopen
+        pd.Timestamp("2026-01-05").date(),
+    ]
+    assert requested == expected
+    assert [item.day for item in downloaded] == expected
+
+
+def test_dukascopy_missing_sunday_data_fails_closed(tmp_path: Path, monkeypatch):
+    """A missing Sunday feed must not be silently treated as a normal weekend."""
+    ingestor = DukascopyM1Ingestor(
+        tmp_path, retries=1, workers=1, batch_size=1, batch_pause=0,
+    )
+    sunday = pd.Timestamp("2026-01-04").date()
+
+    def fake_jetta(_url, destination, *, day, force=False):
+        if day == sunday:
+            raise DukascopyIngestError("simulated missing Sunday session")
+        destination.write_bytes(b'{"verified_source_fixture":true}')
+        return True
+
+    def fake_bi5(_destination, *, day, force=False):
+        raise DukascopyIngestError("simulated BI5 unavailable")
+
+    monkeypatch.setattr(ingestor, "_download", fake_jetta)
+    monkeypatch.setattr(ingestor, "_download_legacy", fake_bi5)
+
+    with pytest.raises(DukascopyIngestError, match="2026-01-04"):
+        ingestor.download_range(
+            pd.Timestamp("2026-01-02").date(),
+            pd.Timestamp("2026-01-06").date(),
+        )
