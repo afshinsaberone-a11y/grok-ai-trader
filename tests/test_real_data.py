@@ -330,3 +330,37 @@ def test_download_range_continues_and_caches_later_days_after_source_failure(tmp
     assert (raw_dir / "2026-01-05.json").is_file()
     assert not (raw_dir / "2026-01-06.json").exists()
     assert (raw_dir / "2026-01-07.json").is_file()
+
+
+def test_jetta_request_uses_live_chart_origin_and_referer_headers(tmp_path: Path, monkeypatch):
+    from research.real_data import dukascopy_ingest
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    requests = []
+
+    def fake_urlopen(request, timeout):
+        requests.append(request)
+        return FakeResponse()
+
+    monkeypatch.setattr(dukascopy_ingest, "urlopen", fake_urlopen)
+    ingestor = DukascopyM1Ingestor(tmp_path, retries=1)
+    day = pd.Timestamp("2026-01-05").date()
+
+    assert ingestor._download(
+        DukascopyM1Ingestor.url_for(day),
+        tmp_path / "jetta-chart-origin.json",
+        day=day,
+    )
+    assert len(requests) == 1
+    assert requests[0].get_header("Origin") == "https://chart.dukascopy.com"
+    assert requests[0].get_header("Referer") == "https://chart.dukascopy.com"
+    assert requests[0].get_header("Accept") == "application/json"
