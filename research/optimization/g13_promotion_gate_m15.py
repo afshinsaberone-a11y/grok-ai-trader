@@ -27,12 +27,12 @@ EXPECTED_SOURCE_JOB_NAMES = {
 EXPECTED_SOURCE_WORKFLOW_NAMES = {
     "validation": "ForexAI G13 Validation M15",
     "robustness": "ForexAI G13 Robustness M15",
-    "oos": "ForexAI G13 OOS M15 Current",
+    "oos": "ForexAI G13 OOS M15 Current V2",
 }
 EXPECTED_SOURCE_WORKFLOW_IDS = {
     "validation": 355468598,
     "robustness": 355473409,
-    "oos": 356162316,
+    "oos": 414876850,
 }
 EXPECTED_SOURCE_ARTIFACT_NAMES = {
     "validation": "g13-validation-m15",
@@ -57,7 +57,7 @@ def validate_provenance(provenance: dict[str, Any], target_sha: str) -> None:
     expected_workflow_ids = {
         "validation": 355468598,
         "robustness": 355473409,
-        "oos": 356162316,
+        "oos": 414876850,
     }
     for key in ("validation", "robustness", "oos"):
         row = provenance["sources"][key]
