@@ -426,7 +426,9 @@ class DukascopyM1Ingestor:
             raise DukascopyIngestError("REAL_DATA_REQUIRED: no non-empty real M1 data available")
 
         raw = pd.concat(frames, ignore_index=True)
-        report = validate_ohlcv(raw, symbol="EURUSD", timeframe="M1")
+        report = validate_ohlcv(
+            raw, symbol="EURUSD", timeframe="M1", require_complete_bars=True
+        )
         if report.status != "PASS":
             raise DukascopyIngestError(
                 f"REAL_DATA_REQUIRED: source validation failed: {report.to_dict()}"
@@ -445,7 +447,9 @@ class DukascopyM1Ingestor:
         source_hash = hashlib.sha256(
             "".join(f.sha256 for f in files).encode("ascii")
         ).hexdigest()
-        report = validate_ohlcv(m1, symbol="EURUSD", timeframe="M1")
+        report = validate_ohlcv(
+            m1, symbol="EURUSD", timeframe="M1", require_complete_bars=True
+        )
         if report.status != "PASS":
             raise DukascopyIngestError(
                 f"REAL_DATA_REQUIRED: normalized dataset failed validation: {report.to_dict()}"
@@ -540,7 +544,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"{(_parse_date(args.end) - timedelta(days=1)):%Y%m%d}.csv"
             )
             target.to_csv(out, index=False)
-            report = validate_ohlcv(target, symbol="EURUSD", timeframe=args.timeframe)
+            report = validate_ohlcv(
+                target, symbol="EURUSD", timeframe=args.timeframe,
+                require_complete_bars=True,
+            )
             if report.status != "PASS":
                 raise DukascopyIngestError(
                     f"REAL_DATA_REQUIRED: resampled dataset failed validation: {report.to_dict()}"
