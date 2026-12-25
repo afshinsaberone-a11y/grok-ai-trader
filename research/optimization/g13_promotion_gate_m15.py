@@ -78,6 +78,24 @@ def validate_provenance(provenance: dict[str, Any], target_sha: str) -> None:
         assert row.get("local_zip_sha256") == digest.split(":", 1)[1]
 
 
+def validate_oos_data_provenance(oos: dict[str, Any]) -> None:
+    provenance = oos.get("data_provenance", {})
+    assert provenance.get("status") == "VERIFIED"
+    assert provenance.get("symbol") == "EURUSD"
+    assert provenance.get("timeframe") == "M15"
+    assert provenance.get("synthetic_data") is False
+    assert "Dukascopy" in str(provenance.get("source", ""))
+    for key in (
+        "dataset_sha256",
+        "manifest_sha256",
+        "source_hash",
+        "parent_manifest_sha256",
+        "parent_data_sha256",
+    ):
+        value = str(provenance.get(key, ""))
+        assert len(value) == 64 and all(ch in "0123456789abcdef" for ch in value.lower()), key
+
+
 def validate_validation_artifact(validation: dict[str, Any], handoff: dict[str, Any]) -> None:
     assert validation["schema"] == "forexai.g13.validation_m15.v1"
     assert validation["symbol"] == "EURUSD"
@@ -143,6 +161,7 @@ def run(handoff_path: Path, robustness_path: Path, oos_path: Path, output_path: 
     assert o["parameters_frozen"] is True
     assert o["oos"]["evaluated"] is True and o["oos"]["optimization_allowed"] is False and o["oos"]["selection_allowed"] is False
     assert o["real_data_only"] is True
+    validate_oos_data_provenance(o)
 
     by_id = {int(x["candidate_id"]): x for x in o["candidates"]}
     rb_by_id = {int(x["candidate_id"]): x for x in r["candidates"]}
