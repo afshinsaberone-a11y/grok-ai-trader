@@ -155,7 +155,7 @@ jobs:
             --manifest \
             --timeout 60 \
             --retries 8 \
-            --workers 1 \
+            --workers 4 \
             --batch-size 5 \
             --batch-pause 2
 
