@@ -78,16 +78,47 @@ def test_missing_bars():
     assert report.missing_bars == 1
 
 
-def test_weekend_gap_is_not_reported_as_missing_intraday_bars():
-    before = pd.date_range("2026-01-09T23:55:00Z", periods=5, freq="min")
-    after = pd.date_range("2026-01-12T00:00:00Z", periods=5, freq="min")
+def test_weekend_gap_before_sunday_fx_reopen_is_not_missing():
+    # Friday 16:59 New York to Sunday 17:00 New York (winter UTC offset).
+    before = pd.date_range("2026-01-09T21:55:00Z", periods=5, freq="min")
+    after = pd.date_range("2026-01-11T22:00:00Z", periods=5, freq="min")
     left = fixture_m1(5)
     right = fixture_m1(5)
     left["timestamp"] = before
     right["timestamp"] = after
-    report = validate_ohlcv(pd.concat([left, right], ignore_index=True), symbol="EURUSD")
+    report = validate_ohlcv(
+        pd.concat([left, right], ignore_index=True), symbol="EURUSD",
+        require_complete_bars=True,
+    )
     assert report.missing_bars == 0
     assert report.status == "PASS"
+
+
+def test_missing_bars_after_sunday_fx_reopen_fail_closed():
+    # Friday 16:59 New York to Sunday 17:05 New York misses five live minutes.
+    before = pd.date_range("2026-01-09T21:55:00Z", periods=5, freq="min")
+    after = pd.date_range("2026-01-11T22:05:00Z", periods=5, freq="min")
+    left = fixture_m1(5)
+    right = fixture_m1(5)
+    left["timestamp"] = before
+    right["timestamp"] = after
+    report = validate_ohlcv(
+        pd.concat([left, right], ignore_index=True), symbol="EURUSD",
+        require_complete_bars=True,
+    )
+    assert report.missing_bars == 5
+    assert report.status == "FAIL"
+
+
+def test_eurusd_sunday_reopen_tracks_us_dst():
+    from research.real_data.validator import _is_eurusd_session_bar
+
+    # US daylight time: 17:00 New York is 21:00 UTC.
+    assert not _is_eurusd_session_bar(pd.Timestamp("2026-03-08T20:59:00Z"))
+    assert _is_eurusd_session_bar(pd.Timestamp("2026-03-08T21:00:00Z"))
+    # US standard time: 17:00 New York is 22:00 UTC.
+    assert not _is_eurusd_session_bar(pd.Timestamp("2026-11-01T21:59:00Z"))
+    assert _is_eurusd_session_bar(pd.Timestamp("2026-11-01T22:00:00Z"))
 
 
 def test_dukascopy_legacy_url_uses_zero_based_month():
