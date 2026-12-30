@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-30T04:20:00Z",
+  "updated_at_utc": "2026-12-30T04:24:00Z",
   "contracts": {
     "HistData.com": {
       "status": "HOLD",
@@ -15,7 +15,7 @@
         "M5"
       ],
       "effective_timestamp_timezone": null,
-      "reason": "Seasonal OHLC comparison shows fixed EST aligns in winter while America/New_York DST aligns in summer, contradicting published HistData fixed-EST/no-DST documentation. The July 2026 monthly archive also contains four conflicting duplicate timestamps (eight source rows).",
+      "reason": "Six-window real-data cross-feed audit shows fixed EST aligns with Dukascopy in January, both pre- and post-spring-DST March windows, pre-autumn-DST October and post-DST-end November. The July 1-4 window is an isolated anomaly: fixed EST yields only 69/3820 matches within 0.5 pip while America/New_York yields 3880/3880. This is not a consistent New York DST policy. Monthly archives also contain conflicting duplicate timestamp groups in July (4 groups/8 rows), October (2/4) and November (2/4). Source timestamp semantics and duplicate provenance are unresolved.",
       "verification_evidence": [
         {
           "workflow_run_id": 52677302230,
@@ -26,13 +26,18 @@
           "workflow_run_id": 52676361814,
           "artifact_id": 18209828407,
           "description": "July 2026 multi-day cross-feed regression and source conflict diagnostics."
+        },
+        {
+          "workflow_run_id": 52678200895,
+          "artifact_id": 18211221073,
+          "description": "Six-window winter/spring/summer/autumn cross-feed audit with monthly archive SHA-256 and duplicate-group summaries; conclusion remains HOLD."
         }
       ],
       "resolution_requirements": [
-        "Obtain authoritative source clarification or independently verified source timestamp semantics covering winter, summer and DST transition dates.",
-        "Define an explicit, deterministic timestamp conversion policy matching the source data.",
-        "Keep conflicting duplicate source rows quarantined unless a source-backed correction rule is established.",
-        "Update parser tests and real-data cross-feed regression for winter, summer and DST boundary windows.",
+        "Obtain authoritative source clarification or independent source evidence explaining why the July 2026 archive aligns one hour differently while adjacent spring and autumn windows align with fixed EST.",
+        "Explain and preserve source-level duplicate/conflicting timestamp rows in the July, October and November 2026 monthly archives; never select one variant arbitrarily.",
+        "Define an explicit deterministic timestamp conversion policy supported by all sampled months and windows.",
+        "Expand cross-feed tests to additional months and to windows around the actual spring and autumn DST transition dates.",
         "Only then set status to VERIFIED, approved_for_research to true, effective_timestamp_timezone and verification_evidence."
       ]
     }
