@@ -30,8 +30,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Push/manual triggers only bootstrap the official G13 chain. They never run
-  # strategy research directly. The G13 Watchdog explicitly dispatches this workflow on success.
+  # Push events only bootstrap the official G13 chain. Research starts only after
+  # the G13 Watchdog explicitly dispatches this workflow with exact-SHA evidence.
   g13-bootstrap:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -60,7 +60,7 @@ jobs:
             exit 1
           }
           payload="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-watchdog-m15.yml/runs?branch=main&per_page=100")"
-          state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; runs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS Watchdog M15" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; success=[r for r in runs if r.get("status")=="completed" and r.get("conclusion")=="success"]; pending=[r for r in runs if r.get("status") in {"queued","in_progress","waiting","requested","pending"}]; failed=[r for r in runs if r.get("status")=="completed" and r.get("conclusion") in {"failure","cancelled","timed_out","action_required","startup_failure"}]; print("SUCCESS|"+str(max(success,key=lambda x:x["id"])["id"]) if success else ("PENDING|"+str(max(pending,key=lambda x:x["id"])["id"]) if pending else ("FAILED|"+str(max(failed,key=lambda x:x["id"])["id"]) if failed else "NOT_STARTED|")))' )"
+          state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; runs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS Watchdog M15" and r.get("path")==".github/workflows/forexai-g13-oos-watchdog-m15.yml" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; success=[r for r in runs if r.get("status")=="completed" and r.get("conclusion")=="success"]; pending=[r for r in runs if r.get("status") in {"queued","in_progress","waiting","requested","pending"}]; failed=[r for r in runs if r.get("status")=="completed" and r.get("conclusion") in {"failure","cancelled","timed_out","action_required","startup_failure"}]; print("SUCCESS|"+str(max(success,key=lambda x:x["id"])["id"]) if success else ("PENDING|"+str(max(pending,key=lambda x:x["id"])["id"]) if pending else ("FAILED|"+str(max(failed,key=lambda x:x["id"])["id"]) if failed else "NOT_STARTED|")))' )"
           case "$state" in
             PENDING\|*)
               echo "LIQUIDITY_TRAP_V31_G13_ALREADY_RUNNING $state SHA=$expected"
@@ -85,7 +85,7 @@ jobs:
                   exit 1
                 }
                 payload="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-watchdog-m15.yml/runs?branch=main&per_page=100")"
-                state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; runs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS Watchdog M15" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; success=[r for r in runs if r.get("status")=="completed" and r.get("conclusion")=="success"]; pending=[r for r in runs if r.get("status") in {"queued","in_progress","waiting","requested","pending"}]; failed=[r for r in runs if r.get("status")=="completed" and r.get("conclusion") in {"failure","cancelled","timed_out","action_required","startup_failure"}]; print("SUCCESS|"+str(max(success,key=lambda x:x["id"])["id"]) if success else ("PENDING|"+str(max(pending,key=lambda x:x["id"])["id"]) if pending else ("FAILED|"+str(max(failed,key=lambda x:x["id"])["id"]) if failed else "NOT_STARTED|")))' )"
+                state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; runs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS Watchdog M15" and r.get("path")==".github/workflows/forexai-g13-oos-watchdog-m15.yml" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; success=[r for r in runs if r.get("status")=="completed" and r.get("conclusion")=="success"]; pending=[r for r in runs if r.get("status") in {"queued","in_progress","waiting","requested","pending"}]; failed=[r for r in runs if r.get("status")=="completed" and r.get("conclusion") in {"failure","cancelled","timed_out","action_required","startup_failure"}]; print("SUCCESS|"+str(max(success,key=lambda x:x["id"])["id"]) if success else ("PENDING|"+str(max(pending,key=lambda x:x["id"])["id"]) if pending else ("FAILED|"+str(max(failed,key=lambda x:x["id"])["id"]) if failed else "NOT_STARTED|")))' )"
                 case "$state" in
                   PENDING\|*)
                     echo "LIQUIDITY_TRAP_V31_G13_NOW_RUNNING $state"
@@ -177,7 +177,7 @@ jobs:
           }
           watchdog_json=""
           watchdog_state="WAIT"
-          for attempt in $(seq 1 12); do
+          for attempt in $(seq 1 30); do
             watchdog_json="$(gh_api_retry "repos/$GITHUB_REPOSITORY/actions/runs/$G13_WATCHDOG_RUN_ID")"
             watchdog_state="$(printf '%s' "$watchdog_json" | python -c 'import json,sys; r=json.load(sys.stdin); s=r.get("status"); c=r.get("conclusion"); print("SUCCESS" if s=="completed" and c=="success" else ("TERMINAL_FAILURE" if s=="completed" else "WAIT"))')"
             case "$watchdog_state" in
@@ -187,7 +187,7 @@ jobs:
                 exit 1
                 ;;
               WAIT)
-                echo "LIQUIDITY_TRAP_V31_WAIT_FOR_G13_COMPLETION attempt=$attempt/12"
+                echo "LIQUIDITY_TRAP_V31_WAIT_FOR_G13_COMPLETION attempt=$attempt/30"
                 sleep 10
                 ;;
             esac
@@ -196,7 +196,7 @@ jobs:
             echo "LIQUIDITY_TRAP_V31_G13_COMPLETION_NOT_CONFIRMED run=$G13_WATCHDOG_RUN_ID"
             exit 1
           }
-          printf '%s' "$watchdog_json" | EXPECTED_SHA="$G13_WATCHDOG_SHA" python -c 'import json,os,sys; r=json.load(sys.stdin); assert r.get("name")=="ForexAI G13 OOS Watchdog M15"; assert r.get("path")==".github/workflows/forexai-g13-oos-watchdog-m15.yml"; assert r.get("head_branch")=="main"; assert r.get("head_sha")==os.environ["EXPECTED_SHA"]; assert r.get("status")=="completed" and r.get("conclusion")=="success"; print("G13_LINEAGE_VERIFIED",r.get("id"),r.get("head_sha"))'
+          printf '%s' "$watchdog_json" | EXPECTED_SHA="$G13_WATCHDOG_SHA" EXPECTED_RUN_ID="$G13_WATCHDOG_RUN_ID" python -c 'import json,os,sys; r=json.load(sys.stdin); assert int(r.get("id",0))==int(os.environ["EXPECTED_RUN_ID"]); assert r.get("name")=="ForexAI G13 OOS Watchdog M15"; assert r.get("path")==".github/workflows/forexai-g13-oos-watchdog-m15.yml"; assert r.get("head_branch")=="main"; assert r.get("head_sha")==os.environ["EXPECTED_SHA"]; assert r.get("status")=="completed" and r.get("conclusion")=="success"; print("G13_LINEAGE_VERIFIED",r.get("id"),r.get("head_sha"))'
       - name: Record exact-SHA G13 gate lineage
         run: |
           set -euo pipefail
@@ -271,7 +271,7 @@ jobs:
             echo "LIQUIDITY_TRAP_V31_MAIN_MOVED_AFTER_INGEST current=$current_main expected=$G13_WATCHDOG_SHA"
             exit 1
           }
-          gh_api_retry "repos/$GITHUB_REPOSITORY/actions/runs/$G13_WATCHDOG_RUN_ID" | EXPECTED_SHA="$G13_WATCHDOG_SHA" python -c 'import json,os,sys; r=json.load(sys.stdin); assert r.get("name")=="ForexAI G13 OOS Watchdog M15"; assert r.get("path")==".github/workflows/forexai-g13-oos-watchdog-m15.yml"; assert r.get("head_branch")=="main"; assert r.get("head_sha")==os.environ["EXPECTED_SHA"]; assert r.get("status")=="completed" and r.get("conclusion")=="success"; print("G13_LINEAGE_REVERIFIED",r.get("id"),r.get("head_sha"))'
+          gh_api_retry "repos/$GITHUB_REPOSITORY/actions/runs/$G13_WATCHDOG_RUN_ID" | EXPECTED_SHA="$G13_WATCHDOG_SHA" EXPECTED_RUN_ID="$G13_WATCHDOG_RUN_ID" python -c 'import json,os,sys; r=json.load(sys.stdin); assert int(r.get("id",0))==int(os.environ["EXPECTED_RUN_ID"]); assert r.get("name")=="ForexAI G13 OOS Watchdog M15"; assert r.get("path")==".github/workflows/forexai-g13-oos-watchdog-m15.yml"; assert r.get("head_branch")=="main"; assert r.get("head_sha")==os.environ["EXPECTED_SHA"]; assert r.get("status")=="completed" and r.get("conclusion")=="success"; print("G13_LINEAGE_REVERIFIED",r.get("id"),r.get("head_sha"))'
       - name: Run liquidity sweep / stop-run / failed-breakout discovery
         run: |
           python -m research.optimization.cost_aware_liquidity_trap_v31 \
