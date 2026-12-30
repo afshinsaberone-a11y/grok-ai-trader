@@ -40,7 +40,7 @@ A high-frequency study of FX spot limit-order submissions documents short-term l
 - Signal is calculated only after the M5 candle closes; entry is the next M5 open.
 - Stops are based on the swept extreme or saved break level plus an ATR buffer; trades with implausibly small or large stop distance are skipped.
 - A single position at a time; maximum holding period is 24 or 48 M5 bars.
-- Spread and slippage are charged adversely on both entry and exit. Base assumptions are 0.5-pip spread + 0.2-pip slippage per side; stress assumptions are 0.8 + 0.4 pips per side.
+- HistData bar OHLC is Bid-only; Ask and tick-level spread are unavailable in M1 bars. The simulator therefore applies an explicit full Bid/Ask spread assumption: long entry = next Bid open + spread + slippage; short entry = next Bid open − slippage; long exit = Bid − slippage; short exit = Bid + spread + slippage. Short stop/target triggers are evaluated against synthetic Ask OHLC (Bid + assumed spread). This charges one full spread per round trip, not once on each side, while applying adverse slippage on each fill. Base assumptions: 0.5-pip full spread + 0.2-pip slippage per fill (0.9-pip round trip); stress: 0.8 + 0.4 (1.6-pip round trip). Slippage is conservatively applied to target fills too.
 - If stop and target are both crossed in the same candle, stop is assumed first. Gaps through a stop are filled at the worse opening price.
 - Position risk is fixed at 0.5% of equity per trade for the research accounting model.
 - Candidate gates require at least 100 trades per year, PF at least 1.05, positive expectancy and total R, and drawdown no higher than 35% in each of 2022–2024. The stress-cost variant must also remain positive with PF at least 1.0 and drawdown no higher than 40%.
@@ -60,5 +60,7 @@ The workflow requires a HistData EURUSD M5 manifest with `quality_status=PASS`, 
 3. A 50-pip grid and fixed UTC Asia window are deliberately labelled hypotheses. They should be retained only if they survive 2025 validation and independent later testing.
 4. FVG/OB filters are not included in this first experiment because their definitions vary materially across discretionary trading sources. A future module can preregister exact geometric definitions and test whether they add incremental value beyond sweep + structure confirmation.
 5. The 384-candidate search creates multiple-testing risk. A later Promotion proposal must include a fresh holdout, parameter-stability checks, cost sensitivity, and an independent parity audit; the best historical candidate must not be selected merely because it tops this screen.
+
+HistData's official specification states that bar-based OHLC prices are based on tick Bid, Ask is included only in Tick Generic ASCII, and timestamps are fixed EST without DST. The ingest parser and execution model now explicitly follow those source conventions. [HistData FAQ](https://www.histdata.com/f-a-q/).
 
 **No profitability result is asserted until the real-data workflow has actually completed.**
