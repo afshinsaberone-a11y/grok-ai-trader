@@ -22,8 +22,8 @@ A high-frequency study of FX spot limit-order submissions documents short-term l
 | Family | Rule under test | Intended behaviour |
 |---|---|---|
 | `sweep_reclaim` | Wick trades beyond a reference pool by an ATR-scaled amount, then the same closed candle closes back inside with a rejection wick | Reversal after a failed liquidity probe |
-| `sweep_mss` | A sweep/reclaim occurs, then within six closed M5 bars price closes beyond the prior three-bar micro-structure in the reversal direction | Reversal only after a short-term structure shift |
-| `failed_breakout` | A candle closes outside the saved level, but within six bars a later candle closes back through that original level | Failed breakout / bull-trap or bear-trap fade |
+| `sweep_mss` | A sweep/reclaim occurs, then one of the next six closed M5 bars (bars +1 through +6; bar +7 is excluded) closes beyond the prior three-bar micro-structure in the reversal direction | Reversal only after a short-term structure shift |
+| `failed_breakout` | A candle closes outside the saved level, but one of the next six closed bars (bars +1 through +6; bar +7 is excluded) closes back through that original level | Failed breakout / bull-trap or bear-trap fade |
 | `breakout_continuation` | A closed candle breaks the reference pool with ATR-sized range, directional body and close near its extreme | Momentum continuation / stop-run cascade hypothesis |
 
 ## 3. Reference liquidity-pool proxies
