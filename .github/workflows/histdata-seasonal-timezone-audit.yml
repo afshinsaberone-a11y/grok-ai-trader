@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/histdata-seasonal-timezone-audit.yml"
       - "scripts/audit_histdata_timezone.py"
+      - "scripts/audit_histdata_duplicate_variants.py"
 
 permissions:
   contents: read
@@ -58,6 +59,25 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: python scripts/audit_histdata_timezone.py
+      - name: Download real Dukascopy reference for July 5 Sunday reopen
+        run: |
+          set -euo pipefail
+          npx --yes dukascopy-node -i eurusd -from 2026-07-05 -to 2026-07-06 -t m1 -f csv -dir data/dukascopy -fn eurusd-jul05-2026
+          test -s data/dukascopy/eurusd-jul05-2026.csv
+      - name: Download real Dukascopy reference for October 9 duplicate window
+        run: |
+          set -euo pipefail
+          npx --yes dukascopy-node -i eurusd -from 2026-10-09 -to 2026-10-10 -t m1 -f csv -dir data/dukascopy -fn eurusd-oct09-2026
+          test -s data/dukascopy/eurusd-oct09-2026.csv
+      - name: Download real Dukascopy reference for November 13 duplicate window
+        run: |
+          set -euo pipefail
+          npx --yes dukascopy-node -i eurusd -from 2026-11-13 -to 2026-11-14 -t m1 -f csv -dir data/dukascopy -fn eurusd-nov13-2026
+          test -s data/dukascopy/eurusd-nov13-2026.csv
+      - name: Compare every conflicting HistData OHLC variant to Dukascopy
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python scripts/audit_histdata_duplicate_variants.py
       - name: Publish audit summary
         if: always()
         run: |
@@ -84,6 +104,26 @@ jobs:
                   print(f"- America/New_York within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']} (exact {r['exact_ohlc_matches']}, hard mismatches {r['hard_mismatches']}, duplicate overlaps excluded {r['overlapping_conflicting_duplicate_timestamp_groups_excluded']})")
           PY
           fi
+      - name: Publish duplicate-variant comparison summary
+        if: always()
+        run: |
+          if [ -s artifacts/histdata-duplicate-variant-audit.json ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          p=json.load(open("artifacts/histdata-duplicate-variant-audit.json"))
+          print("# HistData conflicting duplicate-variant cross-feed audit")
+          print()
+          print("Decision: " + p["decision"])
+          print("Source-contract approval: " + str(p["source_contract_approved"]))
+          for mapping, summary in p["mapping_summaries"].items():
+              print(f"- {mapping}: matched variants {summary['within_0_5pip_variants']}/{summary['variants_with_reference']}; exact {summary['exact_variants']}; no reference {summary['no_reference_variants']}")
+          for group in p["groups"]:
+              print()
+              print(f"## {group['source_timestamp']} — {group['month_archive']}")
+              for mapping, rows in group["mappings"].items():
+                  print(f"- {mapping}: " + ", ".join(f"line {v['source_line']} -> {v['match_status']} (max error {v['max_ohlc_error']})" for v in rows))
+          PY
+          fi
       - name: Upload raw-data timezone evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -91,6 +131,7 @@ jobs:
           name: histdata-seasonal-timezone-audit
           path: |
             artifacts/histdata-timezone-audit.json
+            artifacts/histdata-duplicate-variant-audit.json
             data/dukascopy/
             data/histdata/
           if-no-files-found: warn
