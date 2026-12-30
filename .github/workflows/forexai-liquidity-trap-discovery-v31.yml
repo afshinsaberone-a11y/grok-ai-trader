@@ -335,6 +335,7 @@ jobs:
       # verified ZIPs instead of downloading the whole 2022-2025 range again.
       - name: Save reusable HistData source archives
         if: always() && steps.histdata_cache_restore.outputs.cache-hit != 'true'
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: data/real/raw/histdata
