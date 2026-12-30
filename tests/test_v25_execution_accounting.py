@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 import pandas as pd
+import pytest
 
+from research.optimization import cost_aware_adaptive_regime_switch_v25 as v25
 from research.optimization.cost_aware_adaptive_regime_switch_v25 import bt
 
 
@@ -109,3 +113,30 @@ def test_stop_loss_is_checked_even_when_current_bar_indicator_is_missing() -> No
     assert result["exits"] == 1
     assert result["entries_equal_exits"] is True
     assert result["total_R"] == -1.02
+
+
+
+def test_v25_cli_stops_before_reading_market_data_when_source_contract_is_hold(monkeypatch) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["v25", "--data", "does-not-exist.csv", "--timeframe", "M5", "--output", "unused.json"],
+    )
+    observed = {}
+
+    def reject_unverified_source(status_path, *, source, symbol, timeframe):
+        observed.update(
+            status_path=status_path,
+            source=source,
+            symbol=symbol,
+            timeframe=timeframe,
+        )
+        raise RuntimeError("REAL_DATA_SOURCE_CONTRACT_HOLD:HistData.com:unresolved")
+
+    monkeypatch.setattr(v25, "require_approved_source_contract", reject_unverified_source)
+    with pytest.raises(RuntimeError, match="REAL_DATA_SOURCE_CONTRACT_HOLD"):
+        v25.main()
+
+    assert observed["source"] == "HistData.com"
+    assert observed["symbol"] == "EURUSD"
+    assert observed["timeframe"] == "M1"
