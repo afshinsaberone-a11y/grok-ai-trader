@@ -17,9 +17,9 @@ concurrency:
 
 jobs:
   audit:
-    name: Compare documented EST and DST-aware mappings against real UTC candles
+    name: Compare documented EST and DST-aware mappings across seasons and DST transitions
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,11 +39,21 @@ jobs:
           mkdir -p data/dukascopy
           npx --yes dukascopy-node -i eurusd -from 2026-01-12 -to 2026-01-15 -t m1 -f csv -dir data/dukascopy -fn eurusd-jan-2026
           test -s data/dukascopy/eurusd-jan-2026.csv
+      - name: Download real Dukascopy spring DST-boundary reference (UTC)
+        run: |
+          set -euo pipefail
+          npx --yes dukascopy-node -i eurusd -from 2026-03-02 -to 2026-03-12 -t m1 -f csv -dir data/dukascopy -fn eurusd-mar-2026
+          test -s data/dukascopy/eurusd-mar-2026.csv
       - name: Download real Dukascopy summer reference (UTC)
         run: |
           set -euo pipefail
           npx --yes dukascopy-node -i eurusd -from 2026-07-01 -to 2026-07-04 -t m1 -f csv -dir data/dukascopy -fn eurusd-jul-2026
           test -s data/dukascopy/eurusd-jul-2026.csv
+      - name: Download real Dukascopy autumn DST-boundary reference (UTC)
+        run: |
+          set -euo pipefail
+          npx --yes dukascopy-node -i eurusd -from 2026-10-26 -to 2026-11-05 -t m1 -f csv -dir data/dukascopy -fn eurusd-octnov-2026
+          test -s data/dukascopy/eurusd-octnov-2026.csv
       - name: Compare original HistData timestamps under both timezone contracts
         env:
           PYTHONPATH: ${{ github.workspace }}
@@ -55,17 +65,20 @@ jobs:
             python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
           p=json.load(open("artifacts/histdata-timezone-audit.json"))
-          print("# HistData seasonal timezone audit")
+          print("# HistData seasonal and DST-boundary timezone audit")
           print()
           print("Conclusion: " + p["conclusion"])
+          print()
+          print("## Source archive integrity")
+          for month, a in p["archive_sha256_and_quality"].items():
+              print(f"- {month}: rows={a['rows']}, unique={a['unique_timestamps']}, conflicting_groups={a['conflicting_duplicate_timestamp_groups']}, conflicts={a['conflicting_duplicate_source_rows']}, SHA256={a['sha256']}")
           for r in p["reports"]:
-              print()
-              print(f"## {r['window']} — {r['mapping']}")
-              print(f"- Common timestamps: {r['common_timestamps']}")
-              print(f"- Exact OHLC matches: {r['exact_ohlc_matches']}")
-              print(f"- Within 0.5 pip: {r['within_0_5pip_ohlc_matches']}")
-              print(f"- Hard mismatches: {r['hard_mismatches']}")
-              print(f"- Duplicate timestamps: {r['hist_conflicting_duplicate_timestamps']}")
+              if r["mapping"] == "fixed_est":
+                  print()
+                  print(f"## {r['window']} — expected {r['expected_mapping']}, NY UTC offset {r['new_york_utc_offset_hours']}")
+                  print(f"- Fixed EST within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']}")
+              else:
+                  print(f"- America/New_York within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']}")
           PY
           fi
       - name: Upload raw-data timezone evidence
