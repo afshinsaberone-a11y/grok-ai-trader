@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 from scripts.audit_histdata_multiyear_timezone import (
     comparison_windows,
     dst_boundaries,
+    evaluate,
     nth_weekday,
     reference_spans,
 )
@@ -56,3 +58,44 @@ def test_pre_and_post_dst_windows_do_not_touch_transition_sunday() -> None:
         assert spring_post["start_utc"].date() > dst_start
         assert autumn_pre["end_utc"].date() < dst_end
         assert autumn_post["start_utc"].date() > dst_end
+
+
+
+def test_summer_mapping_comparison_distinguishes_fixed_est_from_new_york() -> None:
+    local = datetime(2024, 7, 10, 12, 0)
+    values = (1.1, 1.1001, 1.0999, 1.10005)
+    ny_utc = local.replace(tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
+    window = {
+        "year": 2024,
+        "window": "summer_fixture",
+        "start_utc": ny_utc - timezone.utc.utcoffset(ny_utc),
+        "end_utc": ny_utc + __import__("datetime").timedelta(minutes=1),
+    }
+    reference = {ny_utc: values}
+
+    ny = evaluate([(local, values)], reference, window, "america_new_york")
+    fixed = evaluate([(local, values)], reference, window, "fixed_est")
+
+    assert ny["common_timestamps"] == 1
+    assert ny["exact_ohlc_matches"] == 1
+    assert fixed["common_timestamps"] == 0
+
+
+def test_conflicting_histdata_rows_are_excluded_not_selected() -> None:
+    local = datetime(2024, 7, 10, 12, 0)
+    values_a = (1.1, 1.1001, 1.0999, 1.10005)
+    values_b = (1.1, 1.1002, 1.0998, 1.10005)
+    ny_utc = local.replace(tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
+    from datetime import timedelta
+
+    window = {
+        "year": 2024,
+        "window": "duplicate_fixture",
+        "start_utc": ny_utc,
+        "end_utc": ny_utc + timedelta(minutes=1),
+    }
+    result = evaluate([(local, values_a), (local, values_b)], {ny_utc: values_a}, window, "america_new_york")
+
+    assert result["hist_conflicting_duplicate_timestamps"] == 1
+    assert result["overlapping_conflicting_duplicate_timestamp_groups_excluded"] == 1
+    assert result["common_timestamps"] == 0
