@@ -1,0 +1,111 @@
+name: ForexAI Liquidity Trap Discovery v31
+
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: Fixed discovery start
+        required: true
+        default: "2022-01-01"
+        type: string
+      end:
+        description: Fixed cutoff; 2026 must remain held out
+        required: true
+        default: "2026-01-01"
+        type: string
+      spread_pips:
+        description: Base spread per side in pips
+        required: true
+        default: "0.5"
+        type: string
+      slippage_pips:
+        description: Base slippage per side in pips
+        required: true
+        default: "0.2"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forexai-liquidity-trap-v31-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      START: ${{ inputs.start }}
+      END: ${{ inputs.end }}
+      SPREAD: ${{ inputs.spread_pips }}
+      SLIPPAGE: ${{ inputs.slippage_pips }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate immutable research window
+        run: |
+          set -euo pipefail
+          test "$START" = "2022-01-01"
+          test "$END" = "2026-01-01"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Cache real HistData archives
+        uses: actions/cache@v4
+        with:
+          path: data/real/raw/histdata
+          key: histdata-eurusd-liquidity-v31-${{ hashFiles('research/real_data/histdata_ingest.py') }}
+          restore-keys: |
+            histdata-eurusd-
+      - name: Compile and run deterministic unit tests
+        run: |
+          python -m py_compile research/optimization/cost_aware_liquidity_trap_v31.py
+          pytest -q tests/test_cost_aware_liquidity_trap_v31.py
+      - name: Ingest and validate REAL EURUSD M5
+        run: |
+          set -euo pipefail
+          python -m research.real_data.histdata_ingest \
+            --symbol EURUSD --timeframe M5 --start "$START" --end "$END" \
+            --output data/real --validate --manifest
+          DATA="data/real/normalized/EURUSD_M5_20220101_20251231.csv"
+          MANIFEST="data/real/normalized/EURUSD_M5_20220101_20251231.manifest.json"
+          test -s "$DATA"
+          test -s "$MANIFEST"
+          echo "DATA=$DATA" >> "$GITHUB_ENV"
+          echo "MANIFEST=$MANIFEST" >> "$GITHUB_ENV"
+      - name: Run liquidity sweep / stop-run / failed-breakout discovery
+        run: |
+          python -m research.optimization.cost_aware_liquidity_trap_v31 \
+            --data "$DATA" --data-manifest "$MANIFEST" \
+            --output artifacts/liquidity_trap_v31.json \
+            --spread-pips "$SPREAD" --slippage-pips "$SLIPPAGE" \
+            --stress-spread-pips 0.8 --stress-slippage-pips 0.4
+      - name: Assert held-out and fail-closed controls
+        run: |
+          python - <<'PY'
+          import json
+          r=json.load(open('artifacts/liquidity_trap_v31.json',encoding='utf-8'))
+          p=r['data_provenance']; x=r['result']
+          assert p['status']=='VERIFIED' and p['synthetic_data'] is False
+          assert p['oos_2026_loaded'] is False
+          assert r['oos_policy']=={'start':'2026-01-01','loaded':False,'status':'HELD_OUT'}
+          assert x['candidate_total']==384 and x['champion'] is None
+          assert x['selection_performed'] is False and x['oos_years_loaded']==[]
+          for c in x['top_20_diagnostics']:
+            for year in c['pre_oos']:
+              m=year['metrics']
+              assert m['entries']==m['exits'] and m['open_position'] is False
+          print('LIQUIDITY_TRAP_V31_FAIL_CLOSED_OK',
+                x['pre_oos_qualified_count'],x['validation_qualified_count'])
+          PY
+      - name: Upload experiment report
+        uses: actions/upload-artifact@v4
+        with:
+          name: forexai-liquidity-trap-v31
+          path: |
+            artifacts/liquidity_trap_v31.json
+            data/real/normalized/EURUSD_M5_20220101_20251231.csv
+            data/real/normalized/EURUSD_M5_20220101_20251231.manifest.json
+          if-no-files-found: error
