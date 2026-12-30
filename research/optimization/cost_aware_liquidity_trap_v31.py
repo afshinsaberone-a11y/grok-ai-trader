@@ -387,7 +387,16 @@ def main(argv: list[str] | None=None) -> int:
     ap.add_argument("--data",required=True); ap.add_argument("--data-manifest",required=True); ap.add_argument("--output",required=True)
     ap.add_argument("--spread-pips",type=float,default=0.5); ap.add_argument("--slippage-pips",type=float,default=0.2)
     ap.add_argument("--stress-spread-pips",type=float,default=0.8); ap.add_argument("--stress-slippage-pips",type=float,default=0.4)
-    a=ap.parse_args(argv); data=Path(a.data); manifest=Path(a.data_manifest)
+    ap.add_argument("--source-contract-status",default="research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json")
+    a=ap.parse_args(argv)
+    from research.real_data.source_contract import require_approved_source_contract
+    require_approved_source_contract(
+        a.source_contract_status,
+        source="HistData.com",
+        symbol="EURUSD",
+        timeframe="M5",
+    )
+    data=Path(a.data); manifest=Path(a.data_manifest)
     provenance=verify_dataset_manifest(data,manifest)
     from research.real_data.validator import validate_ohlcv
     raw=pd.read_csv(data); quality=validate_ohlcv(raw,symbol="EURUSD",timeframe="M5",require_complete_bars=True)
