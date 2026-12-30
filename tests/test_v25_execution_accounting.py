@@ -189,6 +189,41 @@ def test_real_dataset_requires_matching_histdata_manifest(tmp_path: Path) -> Non
     assert provenance["source"] == "HistData.com Generic ASCII M1 resampled to M5"
 
 
+def test_real_dataset_rejects_missing_expected_trading_session_bars(tmp_path: Path) -> None:
+    bars = _daily_bars()
+    bars = bars.drop(index=bars.index[10]).copy()
+    raw = pd.DataFrame({
+        "timestamp": bars.index,
+        "open": bars["Open"].to_numpy(),
+        "high": bars["High"].to_numpy(),
+        "low": bars["Low"].to_numpy(),
+        "close": bars["Close"].to_numpy(),
+        "volume": np.ones(len(bars)),
+        "spread": np.full(len(bars), np.nan),
+    })
+    data_path = tmp_path / "EURUSD_M5_gap.csv"
+    manifest_path = tmp_path / "EURUSD_M5_gap.manifest.json"
+    raw.to_csv(data_path, index=False)
+    # Legacy ingest quality used the default non-strict mode and could label this PASS.
+    report = validate_ohlcv(raw, symbol="EURUSD", timeframe="M5")
+    assert report.status == "PASS"
+    assert report.missing_bars == 1
+    build_manifest(
+        raw,
+        dataset_id="fixture-gap",
+        symbol="EURUSD",
+        timeframe="M5",
+        source="HistData.com Generic ASCII M1 resampled to M5",
+        source_hash="b" * 64,
+        quality_status=report.status,
+        output_path=manifest_path,
+        dataset_path=data_path,
+    )
+
+    with pytest.raises(RuntimeError, match="REAL_DATA_REQUIRED:dataset_quality_not_pass"):
+        v25.verify_real_dataset_manifest(data_path, manifest_path, timeframe="M5")
+
+
 def test_real_dataset_rejects_tampered_bytes_after_manifest_creation(tmp_path: Path) -> None:
     data_path, manifest_path, _ = _write_real_m5_dataset(tmp_path)
     with data_path.open("ab") as handle:
