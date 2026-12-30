@@ -4,3 +4,4 @@ backtesting>=0.3.3,<0.4
 pytest>=8,<9
 openai-agents==0.22.0
 cryptography>=42,<52
+boto3>=1.34,<2
