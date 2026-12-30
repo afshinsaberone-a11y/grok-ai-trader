@@ -8,9 +8,12 @@ on:
       - "research/optimization/cost_aware_liquidity_trap_v31.py"
       - "research/real_data/histdata_ingest.py"
       - "research/real_data/timezone_crosscheck.py"
+      - "research/real_data/source_contract.py"
+      - "research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json"
       - "research/LIQUIDITY_TRAP_EXPERIMENT_V31.md"
       - "tests/test_cost_aware_liquidity_trap_v31.py"
       - "tests/test_histdata_ingest.py"
+      - "tests/test_source_contract.py"
   workflow_dispatch:
     inputs:
       expected_main_sha:
@@ -231,6 +234,19 @@ jobs:
         run: |
           python -m py_compile research/optimization/cost_aware_liquidity_trap_v31.py
           pytest -q tests/test_cost_aware_liquidity_trap_v31.py
+      - name: Enforce HistData source contract approval before market-data ingestion
+        run: |
+          set -euo pipefail
+          python -m research.real_data.source_contract \
+            --status-file research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json \
+            --source HistData.com --symbol EURUSD --timeframe M5
+      - name: Preserve source-contract HOLD evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: histdata-source-contract-status
+          path: research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json
+          if-no-files-found: error
       - name: Ingest and validate REAL EURUSD M5
         run: |
           set -euo pipefail
