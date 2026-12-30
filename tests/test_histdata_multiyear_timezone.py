@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from scripts.audit_histdata_multiyear_timezone import (
@@ -68,8 +68,8 @@ def test_summer_mapping_comparison_distinguishes_fixed_est_from_new_york() -> No
     window = {
         "year": 2024,
         "window": "summer_fixture",
-        "start_utc": ny_utc - timezone.utc.utcoffset(ny_utc),
-        "end_utc": ny_utc + __import__("datetime").timedelta(minutes=1),
+        "start_utc": ny_utc,
+        "end_utc": ny_utc + timedelta(minutes=1),
     }
     reference = {ny_utc: values}
 
@@ -86,8 +86,6 @@ def test_conflicting_histdata_rows_are_excluded_not_selected() -> None:
     values_a = (1.1, 1.1001, 1.0999, 1.10005)
     values_b = (1.1, 1.1002, 1.0998, 1.10005)
     ny_utc = local.replace(tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
-    from datetime import timedelta
-
     window = {
         "year": 2024,
         "window": "duplicate_fixture",
