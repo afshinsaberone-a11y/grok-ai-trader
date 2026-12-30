@@ -14,12 +14,12 @@ on:
         default: "2026-01-01"
         type: string
       spread_pips:
-        description: Base spread per side in pips
+        description: Assumed full Bid/Ask spread in pips (charged once per round trip)
         required: true
         default: "0.5"
         type: string
       slippage_pips:
-        description: Base slippage per side in pips
+        description: Adverse slippage per fill in pips
         required: true
         default: "0.2"
         type: string
@@ -87,7 +87,7 @@ jobs:
           python - <<'PY'
           import json
           r=json.load(open('artifacts/liquidity_trap_v31.json',encoding='utf-8'))
-          p=r['data_provenance']; x=r['result']
+          p=r['data_provenance']; x=r['result']\n          assert p['price_basis']=='BID' and p['spread_available_in_bars'] is False
           assert p['status']=='VERIFIED' and p['synthetic_data'] is False
           assert p['oos_2026_loaded'] is False
           assert r['oos_policy']=={'start':'2026-01-01','loaded':False,'status':'HELD_OUT'}
