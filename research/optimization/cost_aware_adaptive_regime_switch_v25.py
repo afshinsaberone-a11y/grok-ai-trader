@@ -11,7 +11,7 @@ from research.optimization.cost_aware_gate_v14 import (
  PRE_OOS_YEARS,MIN_PF_EACH_YEAR,MIN_EXPECTANCY_R,MIN_TRADES_EACH_YEAR,
  PRE_OOS_MAX_DD_PCT,MIN_PROFITABLE_YEARS,VALIDATION_MIN_PF,
  VALIDATION_MAX_DD_PCT,VALIDATION_MIN_TRADES)
-from research.optimization.execution_contract_v1 import ExecutionConfig,validate_ohlc,apply_entry_cost,apply_exit_cost
+from research.optimization.execution_contract_v1 import validate_ohlc
 
 PIP=.0001;RISK=.005;MAX_HOLD=30;TOP_N=20;TIMEFRAMES=("M1","M5","M15")
 
@@ -39,7 +39,19 @@ def prep(raw):
     d['day']=d.index.date;d['hour']=d.index.hour
     return d
 
-def metrics(rs, entries, exits):
+def _entry_fill_from_bid(bid_open: float, side: int, spread_price: float, slippage_price: float) -> float:
+    """Fill a long on Ask and a short on Bid from HistData's BID OHLC."""
+    if side == 1:
+        return float(bid_open + spread_price + slippage_price)
+    return float(bid_open - slippage_price)
+
+
+def _exit_fill_from_quote(exit_quote: float, side: int, slippage_price: float) -> float:
+    """Apply adverse slippage to an already selected exit-side quote (Bid long / Ask short)."""
+    return float(exit_quote - side * slippage_price)
+
+
+def metrics(rs, entries, exits, *, spread_pips: float, slippage_pips: float):
     n = len(rs)
     gross_profit = sum(value for value in rs if value > 0)
     gross_loss = abs(sum(value for value in rs if value < 0))
@@ -66,11 +78,25 @@ def metrics(rs, entries, exits):
         "adverse_exit_cost_applied": True,
         "same_bar_sl_first": True,
         "one_position_at_a_time": True,
+        "assumed_bid_ask_spread_pips": float(spread_pips),
+        "slippage_pips_per_fill": float(slippage_pips),
+        "round_trip_cost_pips": round(float(spread_pips + 2.0 * slippage_pips), 4),
+        "execution_model": "histdata_bid_ohlc_one_spread_per_round_trip_adverse_slippage_each_fill_short_triggers_on_ask_stop_first",
     }
 
 
 def bt(d, p, spread=0.5, slippage=0.2):
-    cfg = ExecutionConfig(spread_pips=spread, slippage_pips=slippage)
+    """Backtest HistData BID OHLC with side-correct Bid/Ask execution.
+
+    Long entry: Ask = next Bid open + full spread + slippage.
+    Short entry: Bid = next Bid open - slippage.
+    Long exits/triggers use Bid; short exits/triggers use synthetic Ask (Bid + spread).
+    The full spread is therefore paid once per round trip, with adverse slippage per fill.
+    """
+    if spread < 0 or slippage < 0:
+        raise ValueError("V25_EXECUTION_COSTS_CANNOT_BE_NEGATIVE")
+    spread_price = float(spread) * PIP
+    slippage_price = float(slippage) * PIP
     rs = []
     entries = 0
     exits = 0
@@ -89,9 +115,8 @@ def bt(d, p, spread=0.5, slippage=0.2):
             ema20 = float(g.loc[i, "EMA20"])
             ema50 = float(g.loc[i, "EMA50"])
             close = float(g.loc[i, "Close"])
+
             if pos == 0:
-                # Entry signals require a complete indicator set. Existing positions
-                # must still be checked for SL/TP/expiry if an indicator is missing.
                 if not np.isfinite(atr + adx + rsi + ema20 + ema50) or atr <= 0:
                     continue
                 trending = adx >= p["adx_threshold"]
@@ -111,10 +136,17 @@ def bt(d, p, spread=0.5, slippage=0.2):
 
                 # Signal is evaluated on the closed bar i and filled at bar i+1 open.
                 entry_i = i + 1
-                entry = apply_entry_cost(float(g.loc[entry_i, "Open"]), side, cfg)
-                risk_distance = p["atr_stop"] * atr
+                bid_entry = float(g.loc[entry_i, "Open"])
+                entry = _entry_fill_from_bid(bid_entry, side, spread_price, slippage_price)
+                risk_distance = float(p["atr_stop"]) * atr
+                # stop is expressed in the exit-side quote: Bid for longs, Ask for shorts.
                 stop = entry - side * risk_distance
-                target = entry + side * p["rr"] * risk_distance if trending else ema20
+                # EMA20 is calculated from Bid bars; convert it to Ask for short exits.
+                target = (
+                    entry + side * float(p["rr"]) * risk_distance
+                    if trending
+                    else ema20 + (spread_price if side < 0 else 0.0)
+                )
                 if (target - entry) * side <= 0:
                     entry_i = -1
                     continue
@@ -124,28 +156,40 @@ def bt(d, p, spread=0.5, slippage=0.2):
                 continue
 
             age = i - entry_i + 1
-            low = float(g.loc[i, "Low"])
-            high = float(g.loc[i, "High"])
-            hit_sl = low <= stop if pos == 1 else high >= stop
-            hit_tp = high >= target if pos == 1 else low <= target
-            risk_unit = p["atr_stop"] * float(g.loc[entry_i - 1, "ATR"])
+            bid_open = float(g.loc[i, "Open"])
+            bid_high = float(g.loc[i, "High"])
+            bid_low = float(g.loc[i, "Low"])
+            if pos > 0:
+                exit_open, exit_high, exit_low = bid_open, bid_high, bid_low
+            else:
+                exit_open = bid_open + spread_price
+                exit_high = bid_high + spread_price
+                exit_low = bid_low + spread_price
+
+            hit_sl = exit_low <= stop if pos == 1 else exit_high >= stop
+            hit_tp = exit_high >= target if pos == 1 else exit_low <= target
+            risk_unit = float(p["atr_stop"]) * float(g.loc[entry_i - 1, "ATR"])
             if not np.isfinite(risk_unit) or risk_unit <= 0:
                 raise RuntimeError(f"V25_INVALID_OPEN_TRADE_RISK_UNIT:entry_index={entry_i}")
 
             result_r = None
             if hit_sl:
-                # Conservative fill convention when SL and TP are both touched.
-                result_r = pos * (apply_exit_cost(stop, pos, cfg) - entry) / risk_unit
+                # A stop gap is filled at the worse opening quote; stop wins if both touched.
+                raw_exit = min(exit_open, stop) if pos == 1 else max(exit_open, stop)
+                result_r = pos * (_exit_fill_from_quote(raw_exit, pos, slippage_price) - entry) / risk_unit
             elif hit_tp:
-                result_r = pos * (apply_exit_cost(target, pos, cfg) - entry) / risk_unit
+                result_r = pos * (_exit_fill_from_quote(target, pos, slippage_price) - entry) / risk_unit
             elif age >= MAX_HOLD:
-                # i is at most n-2, therefore i+1 is an actual in-group bar.
-                result_r = pos * (apply_exit_cost(float(g.loc[i + 1, "Open"]), pos, cfg) - entry) / risk_unit
+                next_bid_open = float(g.loc[i + 1, "Open"])
+                next_exit_quote = next_bid_open if pos == 1 else next_bid_open + spread_price
+                result_r = pos * (_exit_fill_from_quote(next_exit_quote, pos, slippage_price) - entry) / risk_unit
             elif (
                 (pos == 1 and rsi >= 50 and p["mode"] == "adaptive" and adx < p["adx_threshold"])
                 or (pos == -1 and rsi <= 50 and p["mode"] == "adaptive" and adx < p["adx_threshold"])
             ):
-                result_r = pos * (apply_exit_cost(float(g.loc[i + 1, "Open"]), pos, cfg) - entry) / risk_unit
+                next_bid_open = float(g.loc[i + 1, "Open"])
+                next_exit_quote = next_bid_open if pos == 1 else next_bid_open + spread_price
+                result_r = pos * (_exit_fill_from_quote(next_exit_quote, pos, slippage_price) - entry) / risk_unit
 
             if result_r is not None:
                 rs.append(float(result_r))
@@ -153,34 +197,42 @@ def bt(d, p, spread=0.5, slippage=0.2):
                 pos = 0
                 entry_i = -1
 
-        # The day boundary is an explicit flat-by-close boundary: realize any
-        # remaining trade at the final bar close rather than silently dropping it.
+        # Flat-by-UTC-day-close remains an explicit strategy constraint.
         if pos:
             final_index = n - 1
-            final_low = float(g.loc[final_index, "Low"])
-            final_high = float(g.loc[final_index, "High"])
-            risk_unit = p["atr_stop"] * float(g.loc[entry_i - 1, "ATR"])
+            bid_open = float(g.loc[final_index, "Open"])
+            bid_high = float(g.loc[final_index, "High"])
+            bid_low = float(g.loc[final_index, "Low"])
+            bid_close = float(g.loc[final_index, "Close"])
+            if pos == 1:
+                exit_open, exit_high, exit_low, exit_close = bid_open, bid_high, bid_low, bid_close
+            else:
+                exit_open = bid_open + spread_price
+                exit_high = bid_high + spread_price
+                exit_low = bid_low + spread_price
+                exit_close = bid_close + spread_price
+
+            risk_unit = float(p["atr_stop"]) * float(g.loc[entry_i - 1, "ATR"])
             if not np.isfinite(risk_unit) or risk_unit <= 0:
                 raise RuntimeError(f"V25_INVALID_OPEN_TRADE_RISK_UNIT:entry_index={entry_i}")
-
-            hit_sl = final_low <= stop if pos == 1 else final_high >= stop
-            hit_tp = final_high >= target if pos == 1 else final_low <= target
+            hit_sl = exit_low <= stop if pos == 1 else exit_high >= stop
+            hit_tp = exit_high >= target if pos == 1 else exit_low <= target
             if hit_sl:
-                raw_exit = stop
+                raw_exit = min(exit_open, stop) if pos == 1 else max(exit_open, stop)
             elif hit_tp:
                 raw_exit = target
             else:
-                raw_exit = float(g.loc[final_index, "Close"])
-            rs.append(float(pos * (apply_exit_cost(raw_exit, pos, cfg) - entry) / risk_unit))
+                raw_exit = exit_close
+            rs.append(float(pos * (_exit_fill_from_quote(raw_exit, pos, slippage_price) - entry) / risk_unit))
             exits += 1
             pos = 0
             entry_i = -1
 
     if entries != exits:
         raise RuntimeError(f"V25_EXECUTION_INVARIANT_FAIL:entries={entries}:exits={exits}")
-    result = metrics(rs, entries, exits)
-    result["round_trip_cost_pips"] = cfg.round_trip_cost_pips
+    result = metrics(rs, entries, exits, spread_pips=spread, slippage_pips=slippage)
     return result
+
 
 def pf(m): return 3.0 if m.get('profit_factor')=='inf' else float(m.get('profit_factor',0))
 def gate(pre):
@@ -220,6 +272,6 @@ def main():
         'top_20_diagnostics':res[:TOP_N],
         'all_candidate_diagnostics':res,
         'validated_candidates':val,
-    },'execution_model':{'entry':'next_bar_open','cost_pips_per_side':a.spread_pips+a.slippage_pips,'round_trip_cost_pips':2*(a.spread_pips+a.slippage_pips),'same_bar_resolution':'SL first (conservative)','expiry_bars':MAX_HOLD,'overlap':'one position at a time','adverse_exit_cost_applied':True},'oos_policy':{'loaded':False,'status':'HELD_OUT','start':'2026-01-01'},'real_data_required':True,'synthetic_fallback':False}
+    },'execution_model':{'entry':'next_bar_open','price_basis':'BID','assumed_bid_ask_spread_pips':a.spread_pips,'slippage_pips_per_fill':a.slippage_pips,'round_trip_cost_pips':a.spread_pips+2*a.slippage_pips,'spread_charged_once_per_round_trip':True,'long_entry_quote':'ASK','short_entry_quote':'BID','long_exit_quote':'BID','short_exit_quote':'ASK','short_stop_target_trigger_quote':'ASK','same_bar_resolution':'SL first (conservative)','expiry_bars':MAX_HOLD,'overlap':'one position at a time','adverse_exit_cost_applied':True},'oos_policy':{'loaded':False,'status':'HELD_OUT','start':'2026-01-01'},'real_data_required':True,'synthetic_fallback':False}
     Path(a.output).parent.mkdir(parents=True,exist_ok=True);Path(a.output).write_text(json.dumps(rep,indent=2,default=str),encoding='utf-8');print(json.dumps({'candidate_total':len(res),'pre_oos_qualified':len(final),'validation_qualified':len(q),'research_timeframe':a.timeframe}))
 if __name__=='__main__':main()
