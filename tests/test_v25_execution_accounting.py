@@ -92,6 +92,8 @@ def test_short_stop_is_triggered_on_synthetic_ask_not_bid() -> None:
     # Ask high = 1.00094 + 0.00005 = 1.00099, just beyond the 1.00098 stop.
     # Bid high alone remains below the stop, so a Bid-only trigger would miss it.
     data.iloc[61, data.columns.get_loc("High")] = 1.00094
+    # Prevent a second independent short signal after the first trade is stopped.
+    data.loc[data.index[62:], "RSI"] = 50.0
 
     result = bt(data, PARAMS)
 
