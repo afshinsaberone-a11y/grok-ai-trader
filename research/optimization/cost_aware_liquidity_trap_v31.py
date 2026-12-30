@@ -96,13 +96,18 @@ def verify_dataset_manifest(data_path: Path, manifest_path: Path) -> dict[str, A
 
 
 def _equal_cluster_level(pivots: np.ndarray, tolerance: float) -> float:
+    """Find a cluster around the latest confirmed pivot in O(lookback).
+
+    The most recent pivot is the active reference. At least one earlier pivot
+    must sit within the fixed price tolerance; this avoids an all-pairs matrix
+    for every bar in a multi-year M5 dataset.
+    """
     v = pivots[np.isfinite(pivots)]
     if v.size < 2:
         return np.nan
-    near = np.abs(v[:,None] - v[None,:]) <= tolerance
-    counts = near.sum(axis=1)
-    best = int(np.argmax(counts))
-    return float(np.median(v[near[best]])) if counts[best] >= 2 else np.nan
+    reference = float(v[-1])
+    cluster = v[np.abs(v - reference) <= tolerance]
+    return float(np.median(cluster)) if cluster.size >= 2 else np.nan
 
 
 def _equal_swing_levels(high: np.ndarray, low: np.ndarray, lookback: int = 96) -> tuple[np.ndarray,np.ndarray]:
