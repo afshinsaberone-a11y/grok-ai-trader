@@ -17,7 +17,6 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -29,7 +28,9 @@ LOGGER = logging.getLogger(__name__)
 BASE_URL = "https://www.histdata.com"
 DOWNLOAD_PAGE = BASE_URL + "/download-free-forex-historical-data/?/ascii/1-minute-bar-quotes/eurusd/{year}"
 POST_URL = BASE_URL + "/get.php"
-HISTDATA_LOCAL_ZONE = ZoneInfo("America/New_York")
+# HistData explicitly stores wall-clock timestamps in fixed EST (UTC-05:00),
+# without daylight-saving adjustments. Do not use America/New_York here.
+HISTDATA_FIXED_EST = timezone(timedelta(hours=-5), name="EST")
 
 
 class HistDataIngestError(RuntimeError):
@@ -140,7 +141,7 @@ def _parse_csv(payload: bytes) -> pd.DataFrame:
         if not row or not row[0] or row[0].startswith("#") or len(row) < 6:
             continue
         try:
-            local_ts = datetime.strptime(row[0].strip(), "%Y%m%d %H%M%S").replace(tzinfo=HISTDATA_LOCAL_ZONE)
+            local_ts = datetime.strptime(row[0].strip(), "%Y%m%d %H%M%S").replace(tzinfo=HISTDATA_FIXED_EST)
             ts = local_ts.astimezone(timezone.utc)
             rows.append((ts.isoformat(), float(row[1]), float(row[2]), float(row[3]), float(row[4]), float(row[5])))
         except ValueError:
