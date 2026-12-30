@@ -120,6 +120,17 @@ jobs:
           key: histdata-eurusd-liquidity-v31-${{ hashFiles('research/real_data/histdata_ingest.py') }}
           restore-keys: |
             histdata-eurusd-
+      - name: Verify G13 lineage before data download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          [[ "$current_main" == "$GITHUB_SHA" ]] || {
+            echo "LIQUIDITY_TRAP_V31_MAIN_MOVED_BEFORE_INGEST current=$current_main expected=$GITHUB_SHA"
+            exit 1
+          }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$G13_WATCHDOG_RUN_ID" | EXPECTED_SHA="$GITHUB_SHA" python -c 'import json,os,sys; r=json.load(sys.stdin); assert r.get("name")=="ForexAI G13 OOS Watchdog M15"; assert r.get("head_branch")=="main"; assert r.get("head_sha")==os.environ["EXPECTED_SHA"]; assert r.get("status")=="completed" and r.get("conclusion")=="success"; print("G13_LINEAGE_VERIFIED",r.get("id"),r.get("head_sha"))'
       - name: Record exact-SHA G13 gate lineage
         run: |
           set -euo pipefail
@@ -170,6 +181,17 @@ jobs:
           test -s "$MANIFEST"
           echo "DATA=$DATA" >> "$GITHUB_ENV"
           echo "MANIFEST=$MANIFEST" >> "$GITHUB_ENV"
+      - name: Reverify exact-SHA G13 lineage after data ingestion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          [[ "$current_main" == "$GITHUB_SHA" ]] || {
+            echo "LIQUIDITY_TRAP_V31_MAIN_MOVED_AFTER_INGEST current=$current_main expected=$GITHUB_SHA"
+            exit 1
+          }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$G13_WATCHDOG_RUN_ID" | EXPECTED_SHA="$GITHUB_SHA" python -c 'import json,os,sys; r=json.load(sys.stdin); assert r.get("name")=="ForexAI G13 OOS Watchdog M15"; assert r.get("head_branch")=="main"; assert r.get("head_sha")==os.environ["EXPECTED_SHA"]; assert r.get("status")=="completed" and r.get("conclusion")=="success"; print("G13_LINEAGE_REVERIFIED",r.get("id"),r.get("head_sha"))'
       - name: Run liquidity sweep / stop-run / failed-breakout discovery
         run: |
           python -m research.optimization.cost_aware_liquidity_trap_v31 \
