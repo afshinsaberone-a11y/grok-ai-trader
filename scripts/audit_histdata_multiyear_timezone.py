@@ -55,7 +55,7 @@ def reference_spans(year: int) -> dict[str, tuple[date, date]]:
     return {
         "winter": (date(year, 1, 12), date(year, 1, 15)),
         "spring": (dst_start - timedelta(days=6), dst_start + timedelta(days=4)),
-        "summer": (date(year, 7, 1), date(year, 7, 4)),
+        "summer": (date(year, 7, 1), date(year, 7, 15)),
         "autumn": (dst_end - timedelta(days=6), dst_end + timedelta(days=4)),
     }
 
@@ -66,7 +66,8 @@ def comparison_windows(year: int) -> list[dict[str, object]]:
         ("winter_january", date(year, 1, 12), date(year, 1, 15), "winter"),
         ("spring_pre_dst", dst_start - timedelta(days=6), dst_start - timedelta(days=3), "spring"),
         ("spring_post_dst", dst_start + timedelta(days=1), dst_start + timedelta(days=4), "spring"),
-        ("summer_july", date(year, 7, 1), date(year, 7, 4), "summer"),
+        ("summer_early_july", date(year, 7, 1), date(year, 7, 4), "summer"),
+        ("summer_mid_july", date(year, 7, 12), date(year, 7, 15), "summer"),
         ("autumn_pre_dst_end", dst_end - timedelta(days=6), dst_end - timedelta(days=3), "autumn"),
         ("autumn_post_dst_end", dst_end + timedelta(days=1), dst_end + timedelta(days=4), "autumn"),
     ]
@@ -230,7 +231,7 @@ def main() -> int:
     payload = {
         "audit_type": "multi_year_diagnostic_only_no_production_timezone_change",
         "years": years,
-        "seasons_per_year": ["winter_january", "spring_pre_dst", "spring_post_dst", "summer_july", "autumn_pre_dst_end", "autumn_post_dst_end"],
+        "seasons_per_year": ["winter_january", "spring_pre_dst", "spring_post_dst", "summer_early_july", "summer_mid_july", "autumn_pre_dst_end", "autumn_post_dst_end"],
         "independent_reference": "Dukascopy EURUSD M1 UTC Unix-millisecond bars",
         "mapping_definitions": {
             "fixed_est": "HistData source timestamp interpreted as UTC-05:00 year-round",
