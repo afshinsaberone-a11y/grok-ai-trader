@@ -347,7 +347,9 @@ def discover(d: pd.DataFrame, *, spread_pips: float=0.5, slippage_pips: float=0.
             "top_20_diagnostics":results[:TOP_DIAGNOSTICS],"validated_candidates":validated,
             "pool_families":list(POOL_FAMILIES),"setup_families":list(SETUP_FAMILIES),
             "discovery_years":list(PRE_OOS_YEARS),"validation_year":2025,"oos_years_loaded":[],
-            "selection_performed":False,"execution_model":"closed_signal_next_bar_open_adverse_cost_same_bar_sl_first",
+            "pre_oos_shortlisting_performed":True,"final_champion_selected":False,
+            "promotion_performed":False,"selection_performed":False,
+            "execution_model":"closed_signal_next_bar_open_adverse_cost_same_bar_sl_first",
             "real_data_only":True,"liquidity_is_proxy_not_observed_orderbook":True}
 
 
