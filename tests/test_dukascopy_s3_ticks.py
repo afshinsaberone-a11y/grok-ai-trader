@@ -42,7 +42,7 @@ def test_decode_scales_eurusd_prices_and_builds_utc_timestamps():
 
 def test_decode_rejects_truncated_record():
     with pytest.raises(DukascopyS3Error, match="multiple of 20"):
-        decode_tick_bi5(lzma.compress(b"not-a-20-byte-record"), date(2025, 1, 6))
+        decode_tick_bi5(lzma.compress(b"X" * 19), date(2025, 1, 6))
 
 
 def test_decode_rejects_crossed_market():
