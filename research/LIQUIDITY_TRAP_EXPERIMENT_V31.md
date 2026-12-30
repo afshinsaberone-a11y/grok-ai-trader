@@ -49,6 +49,8 @@ A high-frequency study of FX spot limit-order submissions documents short-term l
 
 ## 5. Fail-closed controls
 
+The main-branch workflow is autonomous but gated: after the PR is merged, a push to `main` starts the v31 workflow, which first waits for the full official G13 OOS Watchdog chain to complete successfully on that exact `main` SHA. If G13 fails, times out, or `main` moves, v31 does not download data or run the experiment. The successful Watchdog run ID and exact SHA are stored in the experiment artifact for lineage. Manual dispatch is also restricted to `main` and passes through the same gate.
+
 The workflow requires a HistData EURUSD M5 manifest with `quality_status=PASS`, source and data hashes, and exact byte-level SHA-256 verification. It also runs the strict New York session M5 completeness validator. Missing expected session bars are not filled or synthesised; if the dataset cannot demonstrate complete session coverage, the experiment stops and reports the data-quality blocker. Public holidays are not silently excused in this version, so some full-range runs may stop pending a separately sourced calendar policy.
 
 2026 is not ingested into the strategy evaluator. No synthetic bars, inferred order-book levels, live orders, demo trades or EA permissions are enabled.
