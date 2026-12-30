@@ -66,3 +66,14 @@ The workflow requires a HistData EURUSD M5 manifest with `quality_status=PASS`, 
 HistData's official specification states that bar-based OHLC prices are based on tick Bid, Ask is included only in Tick Generic ASCII, and timestamps are fixed EST without DST. The ingest parser and execution model now explicitly follow those source conventions. [HistData FAQ](https://www.histdata.com/f-a-q/).
 
 **No profitability result is asserted until the real-data workflow has actually completed.**
+
+
+## 6. Mandatory HistData source-contract approval gate
+
+**Current data status: HOLD — v31 market-data ingestion is blocked.** A six-window real-data audit compared original HistData archives with UTC Dukascopy candles across winter, both sides of the spring DST change, summer, and both sides of the autumn DST change. Fixed EST aligned in January, March 2–5, March 9–12, October 26–29, and November 2–5. The July 1–4 window is an isolated anomaly: fixed EST yielded only 69/3,820 matched timestamps within 0.5 pip, while America/New_York yielded 3,880/3,880. The other DST-period windows (post-spring and pre-autumn) matched fixed EST, not New York DST. This is therefore **not evidence of a consistent DST-aware HistData policy**; it is an unresolved July cross-feed alignment anomaly.
+
+The full monthly archives additionally contain eight conflicting duplicate timestamp groups / sixteen source rows across July (4 groups/8 rows), October (2/4) and November (2/4). All variants remain preserved and quarantined. These empirical observations neither supersede the published fixed-EST/no-DST source specification nor authorize a silent timezone change or arbitrary duplicate-row selection.
+
+The repository now stores the explicit status in `research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json`. The v31 workflow must call `research.real_data.source_contract` before ingesting any HistData bars. Unless the source contract is explicitly marked `VERIFIED`, approved for research, scoped to EURUSD M1/M5, and accompanied by a timezone plus verification evidence, the workflow exits with `REAL_DATA_SOURCE_CONTRACT_HOLD` and preserves the status artifact. Unit tests cover the HOLD, missing evidence and approved states.
+
+This gate is not a relaxation or replacement of the OHLCV quality validator. Both source-contract verification and the existing strict real-data validation must pass before any candidate statistics can be produced. A structurally PASS manifest alone is insufficient to establish correct UTC alignment.
