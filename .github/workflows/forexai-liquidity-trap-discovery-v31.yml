@@ -93,6 +93,8 @@ jobs:
           assert r['oos_policy']=={'start':'2026-01-01','loaded':False,'status':'HELD_OUT'}
           assert x['candidate_total']==384 and x['champion'] is None
           assert x['selection_performed'] is False and x['oos_years_loaded']==[]
+          assert x['pre_oos_shortlisting_performed'] is True
+          assert x['final_champion_selected'] is False and x['promotion_performed'] is False
           for c in x['top_20_diagnostics']:
             for year in c['pre_oos']:
               m=year['metrics']
