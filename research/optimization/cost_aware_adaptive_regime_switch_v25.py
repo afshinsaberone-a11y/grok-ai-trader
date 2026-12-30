@@ -12,6 +12,7 @@ from research.optimization.cost_aware_gate_v14 import (
  PRE_OOS_MAX_DD_PCT,MIN_PROFITABLE_YEARS,VALIDATION_MIN_PF,
  VALIDATION_MAX_DD_PCT,VALIDATION_MIN_TRADES)
 from research.optimization.execution_contract_v1 import validate_ohlc
+from research.real_data.source_contract import require_approved_source_contract
 
 PIP=.0001;RISK=.005;MAX_HOLD=30;TOP_N=20;TIMEFRAMES=("M1","M5","M15")
 
@@ -248,6 +249,8 @@ def gate(pre):
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--data',required=True);ap.add_argument('--output',required=True);ap.add_argument('--spread-pips',type=float,default=.5);ap.add_argument('--slippage-pips',type=float,default=.2);ap.add_argument('--timeframe',required=True,choices=TIMEFRAMES);a=ap.parse_args()
+    status_path = Path(__file__).resolve().parents[2] / 'research' / 'real_data' / 'HISTDATA_TIMEZONE_CONTRACT_STATUS.json'
+    require_approved_source_contract(status_path, source='HistData.com', symbol='EURUSD', timeframe='M1')
     d=prep(pd.read_csv(a.data));years={y:d[(d.index>=f'{y}-01-01')&(d.index<f'{y+1}-01-01')] for y in (2022,2023,2024,2025)};res=[]
     for i,p in enumerate(catalog(),1):
         pre=[{'year':y,'metrics':bt(years[y],p,a.spread_pips,a.slippage_pips)} for y in PRE_OOS_YEARS];bad=gate(pre)
