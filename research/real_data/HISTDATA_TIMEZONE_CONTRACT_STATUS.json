@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "updated_at_utc": "2026-12-30T04:20:00Z",
+  "contracts": {
+    "HistData.com": {
+      "status": "HOLD",
+      "approved_for_research": false,
+      "symbols": [
+        "EURUSD"
+      ],
+      "source_timeframes": [
+        "M1"
+      ],
+      "derived_timeframes": [
+        "M5"
+      ],
+      "effective_timestamp_timezone": null,
+      "reason": "Seasonal OHLC comparison shows fixed EST aligns in winter while America/New_York DST aligns in summer, contradicting published HistData fixed-EST/no-DST documentation. The July 2026 monthly archive also contains four conflicting duplicate timestamps (eight source rows).",
+      "verification_evidence": [
+        {
+          "workflow_run_id": 52677302230,
+          "artifact_id": 18211045009,
+          "description": "Real January/July 2026 seasonal comparison against UTC Dukascopy candles."
+        },
+        {
+          "workflow_run_id": 52676361814,
+          "artifact_id": 18209828407,
+          "description": "July 2026 multi-day cross-feed regression and source conflict diagnostics."
+        }
+      ],
+      "resolution_requirements": [
+        "Obtain authoritative source clarification or independently verified source timestamp semantics covering winter, summer and DST transition dates.",
+        "Define an explicit, deterministic timestamp conversion policy matching the source data.",
+        "Keep conflicting duplicate source rows quarantined unless a source-backed correction rule is established.",
+        "Update parser tests and real-data cross-feed regression for winter, summer and DST boundary windows.",
+        "Only then set status to VERIFIED, approved_for_research to true, effective_timestamp_timezone and verification_evidence."
+      ]
+    }
+  }
+}
