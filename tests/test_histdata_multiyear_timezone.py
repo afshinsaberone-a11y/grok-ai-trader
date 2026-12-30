@@ -28,14 +28,15 @@ def test_nth_weekday_rejects_nonexistent_occurrence() -> None:
         raise AssertionError("Expected nonexistent weekday occurrence to fail")
 
 
-def test_six_windows_are_inside_compact_reference_spans() -> None:
+def test_eleven_windows_are_inside_compact_reference_spans() -> None:
     for year in (2022, 2023, 2024, 2025):
         spans = reference_spans(year)
         windows = comparison_windows(year)
-        assert len(windows) == 7
+        assert len(windows) == 11
         assert {str(w["window"]) for w in windows} == {
             "winter_january", "spring_pre_dst", "spring_post_dst",
-            "summer_early_july", "summer_mid_july", "autumn_pre_dst_end", "autumn_post_dst_end",
+            "june_mid", "summer_early_july", "summer_mid_july", "july_late",
+            "august_mid", "september_mid", "autumn_pre_dst_end", "autumn_post_dst_end",
         }
         for window in windows:
             start = window["start_utc"]
@@ -59,6 +60,24 @@ def test_pre_and_post_dst_windows_do_not_touch_transition_sunday() -> None:
         assert autumn_pre["end_utc"].date() < dst_end
         assert autumn_post["start_utc"].date() > dst_end
 
+
+
+
+
+def test_adjacent_month_controls_use_second_and_fourth_tuesdays() -> None:
+    for year in (2022, 2023, 2024, 2025):
+        by_name = {str(w["window"]): w for w in comparison_windows(year)}
+        for name, month, occurrence in (
+            ("june_mid", 6, 2),
+            ("july_late", 7, 4),
+            ("august_mid", 8, 2),
+            ("september_mid", 9, 2),
+        ):
+            expected = nth_weekday(year, month, 1, occurrence)
+            window = by_name[name]
+            assert window["start_utc"].date() == expected
+            assert window["end_utc"].date() == expected + timedelta(days=3)
+            assert window["reference_span"] == "summer_extended"
 
 
 def test_summer_mapping_comparison_distinguishes_fixed_est_from_new_york() -> None:
