@@ -132,13 +132,15 @@ jobs:
           test "$END" = "2026-01-01"
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
-      - name: Cache real HistData archives
-        uses: actions/cache@v4
+      - name: Restore reusable real HistData archives
+        id: histdata_cache_restore
+        uses: actions/cache/restore@v4
         with:
           path: data/real/raw/histdata
-          key: histdata-eurusd-liquidity-v31-${{ hashFiles('research/real_data/histdata_ingest.py') }}
+          key: histdata-eurusd-liquidity-v31-${{ hashFiles('research/real_data/histdata_ingest.py') }}-${{ github.run_id }}
           restore-keys: |
-            histdata-eurusd-
+            histdata-eurusd-liquidity-v31-${{ hashFiles('research/real_data/histdata_ingest.py') }}-
+            histdata-eurusd-liquidity-v31-${{ hashFiles('research/real_data/histdata_ingest.py') }}
       - name: Verify G13 lineage before data download
         env:
           GH_TOKEN: ${{ github.token }}
@@ -327,3 +329,13 @@ jobs:
             data/real/normalized/EURUSD_M5_20220101_20251231.csv
             data/real/normalized/EURUSD_M5_20220101_20251231.manifest.json
           if-no-files-found: error
+
+      # Persist complete real source archives even when validation or research
+      # later fails. A future exact-SHA G13-authorized dispatch can resume from
+      # verified ZIPs instead of downloading the whole 2022-2025 range again.
+      - name: Save reusable HistData source archives
+        if: always() && steps.histdata_cache_restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: data/real/raw/histdata
+          key: histdata-eurusd-liquidity-v31-${{ hashFiles('research/real_data/histdata_ingest.py') }}-${{ github.run_id }}
