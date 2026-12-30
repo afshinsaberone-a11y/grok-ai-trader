@@ -2,6 +2,10 @@
 
 The collector downloads only named, pre-approved artifacts from known ForexAI runs.
 It never downloads market data or OOS data and never fabricates evidence.
+
+Historical artifacts may expire. Missing artifacts are recorded as unavailable and
+remain missing; the collector continues so the deterministic mission can issue HOLD
+instead of aborting before it writes its report.
 """
 from __future__ import annotations
 
@@ -19,18 +23,44 @@ SOURCES = (
 )
 
 
-def download(run_id: int, artifact: str, destination: Path) -> None:
+def download(run_id: int, artifact: str, destination: Path) -> dict[str, object]:
     destination.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env["GH_TOKEN"] = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN", "")
-    if not env["GH_TOKEN"]:
+    token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN", "")
+    if not token:
         raise RuntimeError("GH_TOKEN/GITHUB_TOKEN is required to collect Actions artifacts")
-    subprocess.run(
-        ["gh", "run", "download", str(run_id), "--name", artifact, "--dir", str(destination)],
-        check=True,
+    env["GH_TOKEN"] = token
+
+    command = [
+        "gh", "run", "download", str(run_id),
+        "--name", artifact,
+        "--dir", str(destination),
+    ]
+    completed = subprocess.run(
+        command,
+        check=False,
         env=env,
         text=True,
+        capture_output=True,
     )
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "gh run download failed").strip()
+        # Do not let a credential ever enter the persisted evidence manifest.
+        detail = detail.replace(token, "[REDACTED]")
+        return {
+            "status": "unavailable",
+            "files": [],
+            "error": detail[:500],
+        }
+
+    files = sorted(str(path) for path in destination.rglob("*") if path.is_file())
+    if not files:
+        return {
+            "status": "unavailable",
+            "files": [],
+            "error": "download command succeeded but the artifact contained no files",
+        }
+    return {"status": "collected", "files": files, "error": None}
 
 
 def main() -> int:
@@ -49,18 +79,25 @@ def main() -> int:
             "real_artifacts_only": True,
             "synthetic_generation": False,
             "oos_2026_downloaded": False,
+            "missing_artifacts_are_not_pass": True,
         },
     }
 
     for run_id, artifact, rel_dest in SOURCES:
         dest = Path(rel_dest)
-        download(run_id, artifact, dest)
-        files = sorted(str(p) for p in dest.rglob("*") if p.is_file())
-        if not files:
-            raise RuntimeError(f"artifact {artifact} from run {run_id} produced no files")
-        manifest["sources"].append(
-            {"run_id": run_id, "artifact": artifact, "destination": str(dest), "files": files}
-        )
+        result = download(run_id, artifact, dest)
+        source = {
+            "run_id": run_id,
+            "artifact": artifact,
+            "destination": str(dest),
+            "status": result["status"],
+            "files": result["files"],
+            "file_count": len(result["files"]),
+        }
+        if result["error"]:
+            source["error"] = result["error"]
+            print(f"WARNING: artifact unavailable: {artifact} (run {run_id}): {result['error']}")
+        manifest["sources"].append(source)
 
     out = Path("reports/evidence/evidence-collection-manifest.json")
     out.parent.mkdir(parents=True, exist_ok=True)
