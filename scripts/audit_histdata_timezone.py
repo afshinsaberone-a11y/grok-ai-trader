@@ -188,7 +188,7 @@ def main():
         "archive_sha256_and_quality": archives,
         "reports": reports,
     }
-        args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     print("HISTDATA_TIMEZONE_AUDIT_RESULT=" + json.dumps(payload, sort_keys=True))
     print("HISTDATA_TIMEZONE_AUDIT_ARTIFACT=" + str(args.output))
