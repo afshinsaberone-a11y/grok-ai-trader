@@ -175,3 +175,26 @@ def test_discover_distinguishes_pre_oos_shortlisting_from_final_selection(monkey
     assert result["pre_oos_qualified_count"] == 384
     assert result["pre_oos_shortlist_count"] == 50
     assert result["validation_qualified_count"] == 50
+
+
+
+def test_short_stop_triggers_on_ask_even_when_bid_high_stays_below_stop():
+    d=_with_atr(_bars())
+    d.iloc[21,d.columns.get_loc("Open")]=1.1000
+    d.iloc[21,d.columns.get_loc("High")]=1.10026
+    d.iloc[21,d.columns.get_loc("Low")]=1.09980
+    d.iloc[21,d.columns.get_loc("Close")]=1.1000
+    e={"signal":np.zeros(len(d),dtype=np.int8),"anchor":np.full(len(d),np.nan),
+       "level":np.full(len(d),np.nan),"depth_atr":np.full(len(d),np.nan)}
+    e["signal"][20],e["anchor"][20]=-1,1.09998
+    result=backtest(
+        d,e,{"stop_buffer_atr":0.3,"rr":1.5,"max_hold_bars":1},
+        spread_pips=0.5,slippage_pips=0.2,start=d.index[0],
+        end=d.index[-1]+pd.Timedelta(minutes=5))
+    # Bid high 1.10026 is below the 1.10028 stop, but Ask high is 1.10031.
+    # Ask stop fill is 1.10028 + 0.2 pip adverse slippage.
+    assert result["trades"]==1
+    assert result["total_R"]==pytest.approx(-1.067,abs=0.001)
+    assert result["round_trip_cost_pips"]==pytest.approx(0.9)
+
+
