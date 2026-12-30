@@ -147,9 +147,23 @@ jobs:
       - name: Ingest and validate REAL EURUSD M5
         run: |
           set -euo pipefail
-          python -m research.real_data.histdata_ingest \
-            --symbol EURUSD --timeframe M5 --start "$START" --end "$END" \
-            --output data/real --validate --manifest
+          ingest_ok=false
+          for attempt in 1 2 3; do
+            echo "HISTDATA_INGEST_ATTEMPT=$attempt/3"
+            if python -m research.real_data.histdata_ingest \
+              --symbol EURUSD --timeframe M5 --start "$START" --end "$END" \
+              --output data/real --validate --manifest; then
+              ingest_ok=true
+              break
+            fi
+            if [[ "$attempt" -lt 3 ]]; then
+              sleep "$((attempt * 20))"
+            fi
+          done
+          [[ "$ingest_ok" == "true" ]] || {
+            echo "REAL_DATA_REQUIRED: HistData ingestion failed after 3 bounded attempts; no synthetic fallback is permitted."
+            exit 1
+          }
           DATA="data/real/normalized/EURUSD_M5_20220101_20251231.csv"
           MANIFEST="data/real/normalized/EURUSD_M5_20220101_20251231.manifest.json"
           test -s "$DATA"
