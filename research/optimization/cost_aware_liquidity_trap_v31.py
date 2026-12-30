@@ -92,7 +92,8 @@ def verify_dataset_manifest(data_path: Path, manifest_path: Path) -> dict[str, A
     return {"status":"VERIFIED","symbol":"EURUSD","timeframe":"M5","source":m["source"],
             "rows":int(len(ts)),"start":ts.min().isoformat(),"end":ts.max().isoformat(),
             "data_sha256":digest,"manifest_sha256":hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
-            "source_hash":source_hash.lower(),"price_basis":"BID","spread_available_in_bars":False,\n            "synthetic_data":False,"oos_2026_loaded":False}
+            "source_hash":source_hash.lower(),"price_basis":"BID","spread_available_in_bars":False,
+            "synthetic_data":False,"oos_2026_loaded":False}
 
 
 def _equal_cluster_level(pivots: np.ndarray, tolerance: float) -> float:
@@ -261,7 +262,7 @@ def backtest(d: pd.DataFrame, events: dict[str,np.ndarray], params: dict[str,Any
         entry_i=i+1
         bid_entry=float(o[entry_i])
         entry=(bid_entry+spread+slippage) if side>0 else (bid_entry-slippage)
-        stop=anc-side*float(params["stop_buffer_atr"])*a
+        stop=anc-side*float(params["stop_buffer_atr"])*a+(spread if side<0 else 0.0)
         if (side>0 and stop>=entry) or (side<0 and stop<=entry): continue
         risk=abs(entry-stop)
         if risk<0.25*a or risk>2.75*a: continue
@@ -391,8 +392,8 @@ def main(argv: list[str] | None=None) -> int:
     result=discover(d,spread_pips=a.spread_pips,slippage_pips=a.slippage_pips,
                     stress_spread_pips=a.stress_spread_pips,stress_slippage_pips=a.stress_slippage_pips)
     report={"schema_version":"forexai.cost_aware_liquidity_trap.v31","data_provenance":provenance,"result":result,
-            "cost_profile":{"base":{"spread_pips_per_side":a.spread_pips,"slippage_pips_per_side":a.slippage_pips},
-                            "stress":{"spread_pips_per_side":a.stress_spread_pips,"slippage_pips_per_side":a.stress_slippage_pips}},
+            "cost_profile":{"base":{"assumed_bid_ask_spread_pips":a.spread_pips,"slippage_pips_per_fill":a.slippage_pips},
+                            "stress":{"assumed_bid_ask_spread_pips":a.stress_spread_pips,"slippage_pips_per_fill":a.stress_slippage_pips}},
             "gate_policy":{"min_trades_each_discovery_year":MIN_TRADES_EACH_YEAR,"min_pf_each_discovery_year":MIN_PF_EACH_YEAR,
                            "min_expectancy_r_each_discovery_year":MIN_EXPECTANCY_R,"max_dd_pct_each_discovery_year":PRE_OOS_MAX_DD_PCT,
                            "stress_min_pf":STRESS_MIN_PF,"stress_max_dd_pct":STRESS_MAX_DD_PCT,
