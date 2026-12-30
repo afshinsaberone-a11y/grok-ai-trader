@@ -80,6 +80,6 @@ def test_conflicting_duplicate_source_timestamp_fails():
 
 def test_histdata_summer_timestamps_remain_fixed_est_without_dst():
     # HistData publishes EST wall time year-round; July must still be UTC-05:00.
-    payload = b"20220705 070000;1.13000;1.13100;1.12900;1.13050;0\\n"
+    payload = b"20220705 070000;1.13000;1.13100;1.12900;1.13050;0\n"
     df = _parse_csv(payload)
     assert df.loc[0, "timestamp"] == pd.Timestamp("2022-07-05T12:00:00Z")
