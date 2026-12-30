@@ -23,6 +23,7 @@ FIXED_EST = timezone(timedelta(hours=-5), name="EST")
 NEW_YORK = ZoneInfo("America/New_York")
 FIELDS = ("open", "high", "low", "close")
 TOLERANCE = 0.00005  # 0.5 EURUSD pip
+FLOAT_EPSILON = 1e-12  # avoid rejecting a boundary match due to binary float representation
 
 TARGETS = {
     7: ["20260705 173100", "20260705 173200", "20260705 173400", "20260705 173500"],
@@ -75,6 +76,11 @@ def _utc_for_mapping(source_timestamp: str, mapping: str) -> datetime:
     return local.replace(tzinfo=zone).astimezone(timezone.utc)
 
 
+
+
+def _within_tolerance(error: float) -> bool:
+    return error <= TOLERANCE + FLOAT_EPSILON
+
 def compare_variants(groups, duka_by_month):
     mapping_summaries = {
         "fixed_est": {"variants_with_reference": 0, "no_reference_variants": 0, "exact_variants": 0, "within_0_5pip_variants": 0},
@@ -107,7 +113,7 @@ def compare_variants(groups, duka_by_month):
                     else:
                         error = max(abs(variant["ohlc"][i] - reference[i]) for i in range(4))
                         exact = error <= 1e-12
-                        within = error <= TOLERANCE
+                        within = _within_tolerance(error)
                         record.update({
                             "match_status": "exact" if exact else ("within_0_5pip" if within else "mismatch"),
                             "max_ohlc_error": round(float(error), 8),
