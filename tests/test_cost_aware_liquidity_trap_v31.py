@@ -107,7 +107,10 @@ def test_manifest_binds_file_bytes_and_rejects_tampering(tmp_path: Path):
        "quality_status":"PASS","rows":2,"start":idx.min().isoformat(),"end":idx.max().isoformat(),
        "data_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"source_hash":"a"*64}
     manifest_path.write_text(json.dumps(m),encoding="utf-8")
-    assert verify_dataset_manifest(path,manifest_path)["status"]=="VERIFIED"
+    provenance=verify_dataset_manifest(path,manifest_path)
+    assert provenance["status"]=="VERIFIED"
+    assert provenance["price_basis"]=="BID"
+    assert provenance["spread_available_in_bars"] is False
     path.write_text(path.read_text(encoding="utf-8")+"\\n",encoding="utf-8")
     with pytest.raises(RuntimeError,match="LIQUIDITY_TRAP_DATA_HASH_MISMATCH"):
         verify_dataset_manifest(path,manifest_path)
