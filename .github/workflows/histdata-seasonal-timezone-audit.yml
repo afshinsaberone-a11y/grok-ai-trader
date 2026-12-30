@@ -91,12 +91,12 @@ jobs:
                   print(f"Y{year}_{season.upper()}_FROM={start.isoformat()}")
                   print(f"Y{year}_{season.upper()}_TO={end.isoformat()}")
           PY
-      - name: Download real Dukascopy M1 seasonal references for 2022-2025
+      - name: Download real Dukascopy M1 seasonal and adjacent-month references for 2022-2025
         run: |
           set -euo pipefail
           mkdir -p data/dukascopy-multiyear
           for year in 2022 2023 2024 2025; do
-            for season in winter spring summer autumn; do
+            for season in winter spring summer_extended autumn; do
               from_key="Y${year}_${season^^}_FROM"
               to_key="Y${year}_${season^^}_TO"
               from_date="${!from_key}"
@@ -106,7 +106,7 @@ jobs:
               test -s "data/dukascopy-multiyear/eurusd-${year}-${season}.csv"
             done
           done
-      - name: Compare HistData and Dukascopy across 2022-2025 seasonal and DST windows
+      - name: Compare HistData and Dukascopy across 2022-2025 seasonal, adjacent-month and DST windows
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: python scripts/audit_histdata_multiyear_timezone.py --years 2022,2023,2024,2025
