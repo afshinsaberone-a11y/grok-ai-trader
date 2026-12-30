@@ -149,6 +149,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          [[ "$G13_WATCHDOG_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "LIQUIDITY_TRAP_V31_INVALID_G13_SHA"
+            exit 1
+          }
+          [[ "$G13_WATCHDOG_RUN_ID" =~ ^[0-9]+$ ]] || {
+            echo "LIQUIDITY_TRAP_V31_INVALID_G13_RUN_ID"
+            exit 1
+          }
+          [[ "$G13_WATCHDOG_BRANCH" == "main" ]] || {
+            echo "LIQUIDITY_TRAP_V31_G13_BRANCH_NOT_MAIN"
+            exit 1
+          }
           gh_api_retry() {
             local attempt output
             for attempt in 1 2 3 4 5; do
