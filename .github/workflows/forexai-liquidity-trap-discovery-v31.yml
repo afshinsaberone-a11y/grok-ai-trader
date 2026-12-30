@@ -1,28 +1,6 @@
 name: ForexAI Liquidity Trap Discovery v31
 
 on:
-  workflow_dispatch:
-    inputs:
-      start:
-        description: Fixed discovery start
-        required: true
-        default: "2022-01-01"
-        type: string
-      end:
-        description: Fixed cutoff; 2026 must remain held out
-        required: true
-        default: "2026-01-01"
-        type: string
-      spread_pips:
-        description: Assumed full Bid/Ask spread in pips (charged once per round trip)
-        required: true
-        default: "0.5"
-        type: string
-      slippage_pips:
-        description: Adverse slippage per fill in pips
-        required: true
-        default: "0.2"
-        type: string
   push:
     branches: [main]
     paths:
@@ -33,23 +11,30 @@ on:
       - "research/LIQUIDITY_TRAP_EXPERIMENT_V31.md"
       - "tests/test_cost_aware_liquidity_trap_v31.py"
       - "tests/test_histdata_ingest.py"
+  workflow_dispatch:
+  workflow_run:
+    workflows:
+      - ForexAI G13 OOS Watchdog M15
+    types:
+      - completed
 
 permissions:
-  actions: write
   contents: read
 
 concurrency:
-  group: forexai-liquidity-trap-v31-${{ github.ref }}
+  group: forexai-liquidity-trap-v31-${{ github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
-  g13-gate:
+  # Push/manual triggers only bootstrap the official G13 chain. They never run
+  # strategy research directly. The successful G13 workflow_run event does that.
+  g13-bootstrap:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    # The G13 Watchdog itself has a 360-minute timeout; retain a 60-minute
-    # buffer so this gate can resolve its terminal state without racing it.
-    timeout-minutes: 420
-    outputs:
-      watchdog_run_id: ${{ steps.wait.outputs.run_id }}
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
     steps:
       - name: Require main branch
         run: |
@@ -58,86 +43,83 @@ jobs:
             echo "LIQUIDITY_TRAP_V31_REQUIRES_MAIN_REF"
             exit 1
           }
-      - name: Resolve or dispatch exact-SHA official G13 Watchdog
-        id: wait
+      - name: Find or dispatch exact-SHA official G13 Watchdog
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
           set -euo pipefail
           expected="$GITHUB_SHA"
-          dispatch_sent=false
-          not_started_count=0
-
-          gh_api_retry() {
-            local attempt output
-            for attempt in 1 2 3 4 5; do
-              if output="$(timeout --signal=TERM --kill-after=5s 45s gh api "$@" 2>"$RUNNER_TEMP/g13-api-error.log")"; then
-                printf '%s' "$output"
-                return 0
-              fi
-              echo "G13_API_READ_RETRY attempt=$attempt/5" >&2
-              cat "$RUNNER_TEMP/g13-api-error.log" >&2 || true
-              sleep "$((attempt * 3))"
-            done
-            echo "G13_API_READ_EXHAUSTED" >&2
-            return 1
+          current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          [[ "$current_main" == "$expected" ]] || {
+            echo "LIQUIDITY_TRAP_V31_MAIN_MOVED expected=$expected current=$current_main"
+            exit 1
           }
-
-          # Six-hour Watchdog plus a bounded buffer; poll every 30 seconds.
-          for attempt in $(seq 1 780); do
-            current_main="$(gh_api_retry "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
-            [[ "$current_main" == "$expected" ]] || {
-              echo "LIQUIDITY_TRAP_V31_MAIN_MOVED expected=$expected current=$current_main"
-              exit 1
-            }
-
-            payload="$(gh_api_retry "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-watchdog-m15.yml/runs?branch=main&per_page=100")"
-            state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; runs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS Watchdog M15" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; success=[r for r in runs if r.get("status")=="completed" and r.get("conclusion")=="success"]; pending=[r for r in runs if r.get("status") in {"queued","in_progress","waiting","requested","pending"}]; failed=[r for r in runs if r.get("status")=="completed" and r.get("conclusion") in {"failure","cancelled","timed_out","action_required","startup_failure"}]; print("SUCCESS|"+str(max(success,key=lambda x:x["id"])["id"]) if success else ("PENDING|" if pending else ("FAILED|"+str(max(failed,key=lambda x:x["id"])["id"]) if failed else "NOT_STARTED|")))' )"
-
-            case "$state" in
-              SUCCESS\|*)
-                run_id="${state#SUCCESS|}"
-                echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
-                echo "LIQUIDITY_TRAP_V31_G13_GATE=PASS WATCHDOG_RUN_ID=$run_id SHA=$expected"
-                exit 0
-                ;;
-              FAILED\|*)
-                echo "LIQUIDITY_TRAP_V31_G13_GATE_FAILED RUN=${state#FAILED|} SHA=$expected"
+          payload="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-watchdog-m15.yml/runs?branch=main&per_page=100")"
+          state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; runs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS Watchdog M15" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; success=[r for r in runs if r.get("status")=="completed" and r.get("conclusion")=="success"]; pending=[r for r in runs if r.get("status") in {"queued","in_progress","waiting","requested","pending"}]; failed=[r for r in runs if r.get("status")=="completed" and r.get("conclusion") in {"failure","cancelled","timed_out","action_required","startup_failure"}]; print("SUCCESS|"+str(max(success,key=lambda x:x["id"])["id"]) if success else ("PENDING|"+str(max(pending,key=lambda x:x["id"])["id"]) if pending else ("FAILED|"+str(max(failed,key=lambda x:x["id"])["id"]) if failed else "NOT_STARTED|")))' )"
+          case "$state" in
+            PENDING\|*)
+              echo "LIQUIDITY_TRAP_V31_G13_ALREADY_RUNNING $state SHA=$expected"
+              exit 0
+              ;;
+            SUCCESS\|*)
+              echo "LIQUIDITY_TRAP_V31_G13_ALREADY_SUCCEEDED $state SHA=$expected"
+              if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then exit 0; fi
+              echo "LIQUIDITY_TRAP_V31_MANUAL_REQUEST_WILL_REFRESH_G13"
+              ;;
+            FAILED\|*)
+              if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
+                echo "LIQUIDITY_TRAP_V31_G13_PREVIOUS_FAILURE $state SHA=$expected; manual dispatch is required for a deliberate retry."
                 exit 1
-                ;;
-              PENDING\|*)
-                echo "LIQUIDITY_TRAP_V31_WAIT attempt=$attempt state=$state SHA=$expected"
-                not_started_count=0
-                ;;
-              NOT_STARTED\|*)
-                not_started_count=$((not_started_count + 1))
-                echo "LIQUIDITY_TRAP_V31_WATCHDOG_NOT_VISIBLE attempt=$attempt count=$not_started_count SHA=$expected"
-                # Give the normal main-push trigger a five-minute grace period.
-                # If no run appears, dispatch it exactly once; never dispatch over
-                # an already visible queued/running Watchdog for this SHA.
-                if [[ "$dispatch_sent" == "false" && "$not_started_count" -ge 10 ]]; then
-                  gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-watchdog-m15.yml/dispatches" -f ref=main
-                  dispatch_sent=true
-                  echo "LIQUIDITY_TRAP_V31_G13_WATCHDOG_DISPATCHED=true SHA=$expected"
-                fi
-                ;;
-            esac
-            sleep 30
-          done
+              fi
+              echo "LIQUIDITY_TRAP_V31_MANUAL_RETRY_AFTER_FAILURE $state SHA=$expected"
+              ;;
+            NOT_STARTED\|*)
+              # Allow the normal main-push trigger a short time to register.
+              for attempt in $(seq 1 6); do
+                echo "LIQUIDITY_TRAP_V31_WAIT_FOR_PUSH_TRIGGER attempt=$attempt/6 SHA=$expected"
+                sleep 10
+                current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+                [[ "$current_main" == "$expected" ]] || {
+                  echo "LIQUIDITY_TRAP_V31_MAIN_MOVED_DURING_BOOTSTRAP"
+                  exit 1
+                }
+                payload="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-watchdog-m15.yml/runs?branch=main&per_page=100")"
+                state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; runs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS Watchdog M15" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; success=[r for r in runs if r.get("status")=="completed" and r.get("conclusion")=="success"]; pending=[r for r in runs if r.get("status") in {"queued","in_progress","waiting","requested","pending"}]; failed=[r for r in runs if r.get("status")=="completed" and r.get("conclusion") in {"failure","cancelled","timed_out","action_required","startup_failure"}]; print("SUCCESS|"+str(max(success,key=lambda x:x["id"])["id"]) if success else ("PENDING|"+str(max(pending,key=lambda x:x["id"])["id"]) if pending else ("FAILED|"+str(max(failed,key=lambda x:x["id"])["id"]) if failed else "NOT_STARTED|")))' )"
+                case "$state" in
+                  PENDING\|*)
+                    echo "LIQUIDITY_TRAP_V31_G13_NOW_RUNNING $state"
+                    exit 0
+                    ;;
+                  SUCCESS\|*)
+                    echo "LIQUIDITY_TRAP_V31_G13_NOW_SUCCEEDED $state"
+                    exit 0
+                    ;;
+                  FAILED\|*)
+                    echo "LIQUIDITY_TRAP_V31_G13_FAILED_DURING_BOOTSTRAP $state"
+                    exit 1
+                    ;;
+                esac
+              done
+              ;;
+          esac
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-watchdog-m15.yml/dispatches" -f ref=main
+          echo "LIQUIDITY_TRAP_V31_G13_WATCHDOG_DISPATCHED=true SHA=$expected"
 
-          echo "LIQUIDITY_TRAP_V31_G13_GATE_TIMEOUT SHA=$expected"
-          exit 1
+  # Research is started only by completion of the G13 Watchdog. It validates the
+  # upstream run ID, head SHA and current main before any data is downloaded.
   research:
-    needs: g13-gate
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      START: ${{ inputs.start || '2022-01-01' }}
-      END: ${{ inputs.end || '2026-01-01' }}
-      SPREAD: ${{ inputs.spread_pips || '0.5' }}
-      SLIPPAGE: ${{ inputs.slippage_pips || '0.2' }}
-      G13_WATCHDOG_RUN_ID: ${{ needs.g13-gate.outputs.watchdog_run_id }}
+      START: "2022-01-01"
+      END: "2026-01-01"
+      SPREAD: "0.5"
+      SLIPPAGE: "0.2"
+      G13_WATCHDOG_RUN_ID: ${{ github.event.workflow_run.id }}
+      G13_WATCHDOG_SHA: ${{ github.event.workflow_run.head_sha }}
+      G13_WATCHDOG_BRANCH: ${{ github.event.workflow_run.head_branch }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -177,11 +159,11 @@ jobs:
             return 1
           }
           current_main="$(gh_api_retry "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
-          [[ "$current_main" == "$GITHUB_SHA" ]] || {
-            echo "LIQUIDITY_TRAP_V31_MAIN_MOVED_BEFORE_INGEST current=$current_main expected=$GITHUB_SHA"
+          [[ "$current_main" == "$G13_WATCHDOG_SHA" ]] || {
+            echo "LIQUIDITY_TRAP_V31_MAIN_MOVED_BEFORE_INGEST current=$current_main expected=$G13_WATCHDOG_SHA"
             exit 1
           }
-          gh_api_retry "repos/$GITHUB_REPOSITORY/actions/runs/$G13_WATCHDOG_RUN_ID" | EXPECTED_SHA="$GITHUB_SHA" python -c 'import json,os,sys; r=json.load(sys.stdin); assert r.get("name")=="ForexAI G13 OOS Watchdog M15"; assert r.get("head_branch")=="main"; assert r.get("head_sha")==os.environ["EXPECTED_SHA"]; assert r.get("status")=="completed" and r.get("conclusion")=="success"; print("G13_LINEAGE_VERIFIED",r.get("id"),r.get("head_sha"))'
+          gh_api_retry "repos/$GITHUB_REPOSITORY/actions/runs/$G13_WATCHDOG_RUN_ID" | EXPECTED_SHA="$G13_WATCHDOG_SHA" python -c 'import json,os,sys; r=json.load(sys.stdin); assert r.get("name")=="ForexAI G13 OOS Watchdog M15"; assert r.get("path")==".github/workflows/forexai-g13-oos-watchdog-m15.yml"; assert r.get("head_branch")=="main"; assert r.get("head_sha")==os.environ["EXPECTED_SHA"]; assert r.get("status")=="completed" and r.get("conclusion")=="success"; print("G13_LINEAGE_VERIFIED",r.get("id"),r.get("head_sha"))'
       - name: Record exact-SHA G13 gate lineage
         run: |
           set -euo pipefail
@@ -193,8 +175,8 @@ jobs:
               "workflow": "ForexAI G13 OOS Watchdog M15",
               "watchdog_run_id": int(os.environ["G13_WATCHDOG_RUN_ID"]),
               "result": "success",
-              "main_sha": os.environ["GITHUB_SHA"],
-              "branch": os.environ["GITHUB_REF"],
+              "main_sha": os.environ["G13_WATCHDOG_SHA"],
+              "branch": os.environ["G13_WATCHDOG_BRANCH"],
               "research_window": {"start": os.environ["START"], "end_exclusive": os.environ["END"]},
           }
           Path("artifacts/liquidity_trap_v31_orchestration.json").write_text(
@@ -252,11 +234,11 @@ jobs:
             return 1
           }
           current_main="$(gh_api_retry "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
-          [[ "$current_main" == "$GITHUB_SHA" ]] || {
-            echo "LIQUIDITY_TRAP_V31_MAIN_MOVED_AFTER_INGEST current=$current_main expected=$GITHUB_SHA"
+          [[ "$current_main" == "$G13_WATCHDOG_SHA" ]] || {
+            echo "LIQUIDITY_TRAP_V31_MAIN_MOVED_AFTER_INGEST current=$current_main expected=$G13_WATCHDOG_SHA"
             exit 1
           }
-          gh_api_retry "repos/$GITHUB_REPOSITORY/actions/runs/$G13_WATCHDOG_RUN_ID" | EXPECTED_SHA="$GITHUB_SHA" python -c 'import json,os,sys; r=json.load(sys.stdin); assert r.get("name")=="ForexAI G13 OOS Watchdog M15"; assert r.get("head_branch")=="main"; assert r.get("head_sha")==os.environ["EXPECTED_SHA"]; assert r.get("status")=="completed" and r.get("conclusion")=="success"; print("G13_LINEAGE_REVERIFIED",r.get("id"),r.get("head_sha"))'
+          gh_api_retry "repos/$GITHUB_REPOSITORY/actions/runs/$G13_WATCHDOG_RUN_ID" | EXPECTED_SHA="$G13_WATCHDOG_SHA" python -c 'import json,os,sys; r=json.load(sys.stdin); assert r.get("name")=="ForexAI G13 OOS Watchdog M15"; assert r.get("path")==".github/workflows/forexai-g13-oos-watchdog-m15.yml"; assert r.get("head_branch")=="main"; assert r.get("head_sha")==os.environ["EXPECTED_SHA"]; assert r.get("status")=="completed" and r.get("conclusion")=="success"; print("G13_LINEAGE_REVERIFIED",r.get("id"),r.get("head_sha"))'
       - name: Run liquidity sweep / stop-run / failed-breakout discovery
         run: |
           python -m research.optimization.cost_aware_liquidity_trap_v31 \
@@ -304,3 +286,13 @@ jobs:
             data/real/normalized/EURUSD_M5_20220101_20251231.csv
             data/real/normalized/EURUSD_M5_20220101_20251231.manifest.json
           if-no-files-found: error
+  g13-blocked:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Record fail-closed G13 outcome
+        run: |
+          echo "LIQUIDITY_TRAP_V31_BLOCKED_BY_G13 run_id=${{ github.event.workflow_run.id }} conclusion=${{ github.event.workflow_run.conclusion }} sha=${{ github.event.workflow_run.head_sha }}"
+          exit 1
