@@ -12,24 +12,28 @@ on:
       - "tests/test_cost_aware_liquidity_trap_v31.py"
       - "tests/test_histdata_ingest.py"
   workflow_dispatch:
-  workflow_run:
-    workflows:
-      - ForexAI G13 OOS Watchdog M15
-    types:
-      - completed
+    inputs:
+      expected_main_sha:
+        description: Exact main SHA verified by the successful G13 Watchdog
+        required: true
+        type: string
+      watchdog_run_id:
+        description: Successful G13 Watchdog run ID for that exact SHA
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: forexai-liquidity-trap-v31-${{ github.event.workflow_run.head_sha || github.sha }}
+  group: forexai-liquidity-trap-v31-${{ inputs.expected_main_sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
   # Push/manual triggers only bootstrap the official G13 chain. They never run
-  # strategy research directly. The successful G13 workflow_run event does that.
+  # strategy research directly. The G13 Watchdog explicitly dispatches this workflow on success.
   g13-bootstrap:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -110,6 +114,7 @@ jobs:
   # Research is started only by completion of the G13 Watchdog. It validates the
   # upstream run ID, head SHA and current main before any data is downloaded.
   research:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -117,9 +122,9 @@ jobs:
       END: "2026-01-01"
       SPREAD: "0.5"
       SLIPPAGE: "0.2"
-      G13_WATCHDOG_RUN_ID: ${{ github.event.workflow_run.id }}
-      G13_WATCHDOG_SHA: ${{ github.event.workflow_run.head_sha }}
-      G13_WATCHDOG_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      G13_WATCHDOG_RUN_ID: ${{ inputs.watchdog_run_id }}
+      G13_WATCHDOG_SHA: ${{ inputs.expected_main_sha }}
+      G13_WATCHDOG_BRANCH: "main"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -286,13 +291,3 @@ jobs:
             data/real/normalized/EURUSD_M5_20220101_20251231.csv
             data/real/normalized/EURUSD_M5_20220101_20251231.manifest.json
           if-no-files-found: error
-  g13-blocked:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion != 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Record fail-closed G13 outcome
-        run: |
-          echo "LIQUIDITY_TRAP_V31_BLOCKED_BY_G13 run_id=${{ github.event.workflow_run.id }} conclusion=${{ github.event.workflow_run.conclusion }} sha=${{ github.event.workflow_run.head_sha }}"
-          exit 1
