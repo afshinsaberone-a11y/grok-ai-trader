@@ -1,0 +1,117 @@
+from __future__ import annotations
+import hashlib, json
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import pytest
+from research.optimization.cost_aware_liquidity_trap_v31 import (
+    backtest, build_events, build_pool_levels, catalog, prepare, verify_dataset_manifest,
+)
+
+def _bars(n: int = 120) -> pd.DataFrame:
+    """Synthetic unit-test fixture only; never accepted as research input."""
+    idx=pd.date_range("2024-01-02T00:00:00Z",periods=n,freq="5min")
+    close=np.full(n,1.1000)
+    return pd.DataFrame({"Open":close.copy(),"High":close+0.0002,"Low":close-0.0002,"Close":close.copy(),"Volume":100.0},index=idx)
+
+def _with_atr(frame):
+    d=frame.copy(); d["ATR"]=0.0010; return d
+
+def test_catalog_is_fixed_and_unique():
+    items=catalog()
+    assert len(items)==384
+    assert len({tuple(sorted(x.items())) for x in items})==384
+
+def test_rolling_pool_excludes_current_bar():
+    d=_with_atr(_bars()); d.loc[d.index[30],"High"]=1.2500
+    upper,lower=build_pool_levels(d,"rolling_24")
+    assert np.isnan(upper[23]); assert upper[30]<1.2500
+    assert upper[31]==pytest.approx(1.2500); assert lower[30]==pytest.approx(1.0998)
+
+def test_asia_levels_not_available_before_0700_utc():
+    d=_with_atr(_bars(240)); upper,lower=build_pool_levels(d,"asia_utc_00_07")
+    assert np.isnan(upper[0]); assert np.isnan(upper[83])
+    assert upper[84]==pytest.approx(d.loc[d.index[:84],"High"].max())
+    assert lower[84]==pytest.approx(d.loc[d.index[:84],"Low"].min())
+
+def test_sweep_reclaim_short_signal_is_created_on_closed_sweep_bar():
+    d=_with_atr(_bars()); upper=np.full(len(d),1.1010); lower=np.full(len(d),1.0990)
+    d.iloc[50,d.columns.get_loc("Open")]=1.1007; d.iloc[50,d.columns.get_loc("High")]=1.1020
+    d.iloc[50,d.columns.get_loc("Low")]=1.1004; d.iloc[50,d.columns.get_loc("Close")]=1.1005
+    e=build_events(d,upper,lower,"sweep_reclaim",0.05)
+    assert e["signal"][50]==-1; assert e["anchor"][50]==pytest.approx(1.1020); assert e["signal"][51]==0
+
+def test_sweep_reclaim_long_and_ambiguous_two_sided_bar_rejected():
+    d=_with_atr(_bars()); upper=np.full(len(d),1.1010); lower=np.full(len(d),1.0990)
+    d.iloc[50,d.columns.get_loc("Open")]=1.0993; d.iloc[50,d.columns.get_loc("High")]=1.0996
+    d.iloc[50,d.columns.get_loc("Low")]=1.0980; d.iloc[50,d.columns.get_loc("Close")]=1.0995
+    e=build_events(d,upper,lower,"sweep_reclaim",0.05); assert e["signal"][50]==1
+    d.iloc[51,d.columns.get_loc("Open")]=1.1000; d.iloc[51,d.columns.get_loc("High")]=1.1020
+    d.iloc[51,d.columns.get_loc("Low")]=1.0980; d.iloc[51,d.columns.get_loc("Close")]=1.1000
+    assert build_events(d,upper,lower,"sweep_reclaim",0.05)["signal"][51]==0
+
+def test_failed_breakout_reclaims_saved_original_level():
+    d=_with_atr(_bars()); upper=np.full(len(d),1.1010); lower=np.full(len(d),1.0990)
+    d.iloc[50,d.columns.get_loc("Open")]=1.1008; d.iloc[50,d.columns.get_loc("High")]=1.1020
+    d.iloc[50,d.columns.get_loc("Close")]=1.1015
+    d.iloc[51,d.columns.get_loc("Open")]=1.1014; d.iloc[51,d.columns.get_loc("High")]=1.1016
+    d.iloc[51,d.columns.get_loc("Low")]=1.1000; d.iloc[51,d.columns.get_loc("Close")]=1.1005
+    e=build_events(d,upper,lower,"failed_breakout",0.05)
+    assert e["signal"][50]==0; assert e["signal"][51]==-1; assert e["anchor"][51]==pytest.approx(1.1020)
+
+def test_sweep_mss_waits_for_micro_structure_confirmation():
+    d=_with_atr(_bars()); upper=np.full(len(d),1.1010); lower=np.full(len(d),1.0990)
+    d.iloc[50,d.columns.get_loc("Open")]=1.0993; d.iloc[50,d.columns.get_loc("High")]=1.0997
+    d.iloc[50,d.columns.get_loc("Low")]=1.0980; d.iloc[50,d.columns.get_loc("Close")]=1.0995
+    d.iloc[51,d.columns.get_loc("Open")]=1.0995; d.iloc[51,d.columns.get_loc("High")]=1.1018
+    d.iloc[51,d.columns.get_loc("Low")]=1.0994; d.iloc[51,d.columns.get_loc("Close")]=1.1015
+    e=build_events(d,upper,lower,"sweep_mss",0.05)
+    assert e["signal"][50]==0; assert e["signal"][51]==1; assert e["anchor"][51]==pytest.approx(1.0980)
+
+def test_breakout_continuation_requires_impulse_close_outside_pool():
+    d=_with_atr(_bars()); upper=np.full(len(d),1.1010); lower=np.full(len(d),1.0990)
+    d.iloc[50,d.columns.get_loc("Open")]=1.1011; d.iloc[50,d.columns.get_loc("High")]=1.1022
+    d.iloc[50,d.columns.get_loc("Low")]=1.1010; d.iloc[50,d.columns.get_loc("Close")]=1.1021
+    e=build_events(d,upper,lower,"breakout_continuation",0.05)
+    assert e["signal"][50]==1; assert e["anchor"][50]==pytest.approx(1.1010)
+
+def test_sweep_reclaim_accepts_one_available_pool_side():
+    d=_with_atr(_bars()); upper=np.full(len(d),1.1010); lower=np.full(len(d),np.nan)
+    d.iloc[50,d.columns.get_loc("Open")]=1.1007; d.iloc[50,d.columns.get_loc("High")]=1.1020
+    d.iloc[50,d.columns.get_loc("Low")]=1.1004; d.iloc[50,d.columns.get_loc("Close")]=1.1005
+    assert build_events(d,upper,lower,"sweep_reclaim",0.05)["signal"][50]==-1
+
+def test_backtest_costs_and_entry_exit_equivalence():
+    d=_with_atr(_bars())
+    d.iloc[21,d.columns.get_loc("Open")]=1.1002; d.iloc[21,d.columns.get_loc("High")]=1.1010
+    d.iloc[21,d.columns.get_loc("Low")]=1.0998; d.iloc[21,d.columns.get_loc("Close")]=1.1008
+    e={"signal":np.zeros(len(d),dtype=np.int8),"anchor":np.full(len(d),np.nan),
+       "level":np.full(len(d),np.nan),"depth_atr":np.full(len(d),np.nan)}
+    e["signal"][20],e["anchor"][20]=1,1.0990
+    result=backtest(d,e,{"stop_buffer_atr":0.1,"rr":1.5,"max_hold_bars":4},
+                    spread_pips=0.5,slippage_pips=0.2,start=d.index[0],
+                    end=d.index[-1]+pd.Timedelta(minutes=5))
+    assert result["trades"]==1 and result["trades"]==result["entries"]==result["exits"]
+    assert result["open_position"] is False
+    assert result["round_trip_cost_pips"]==pytest.approx(1.4)
+    assert result["execution_model"]=="closed_signal_next_bar_open_adverse_cost_same_bar_sl_first"
+
+def test_manifest_binds_file_bytes_and_rejects_tampering(tmp_path: Path):
+    path=tmp_path/"m5.csv"; idx=pd.date_range("2025-01-01",periods=2,freq="5min",tz="UTC")
+    frame=pd.DataFrame({"timestamp":idx.astype(str),"open":[1.1,1.1],"high":[1.2,1.2],
+      "low":[1.0,1.0],"close":[1.1,1.1],"volume":[10,11],"spread":[np.nan,np.nan]})
+    frame.to_csv(path,index=False); manifest_path=tmp_path/"m5.manifest.json"
+    m={"symbol":"EURUSD","timeframe":"M5","source":"HistData.com Generic ASCII M1 resampled to M5",
+       "quality_status":"PASS","rows":2,"start":idx.min().isoformat(),"end":idx.max().isoformat(),
+       "data_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"source_hash":"a"*64}
+    manifest_path.write_text(json.dumps(m),encoding="utf-8")
+    assert verify_dataset_manifest(path,manifest_path)["status"]=="VERIFIED"
+    path.write_text(path.read_text(encoding="utf-8")+"\\n",encoding="utf-8")
+    with pytest.raises(RuntimeError,match="LIQUIDITY_TRAP_DATA_HASH_MISMATCH"):
+        verify_dataset_manifest(path,manifest_path)
+
+def test_prepare_rejects_2026_oos_data():
+    raw=pd.DataFrame({"timestamp":["2026-01-01T00:00:00Z"],"open":[1.1],"high":[1.2],
+                      "low":[1.0],"close":[1.1],"volume":[1.0]})
+    with pytest.raises(ValueError,match="2026_OOS_DATA_MUST_REMAIN_HELD_OUT"):
+        prepare(raw)
