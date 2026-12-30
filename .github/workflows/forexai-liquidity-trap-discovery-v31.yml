@@ -23,6 +23,16 @@ on:
         required: true
         default: "0.2"
         type: string
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/forexai-liquidity-trap-discovery-v31.yml"
+      - "research/optimization/cost_aware_liquidity_trap_v31.py"
+      - "research/real_data/histdata_ingest.py"
+      - "research/real_data/timezone_crosscheck.py"
+      - "research/LIQUIDITY_TRAP_EXPERIMENT_V31.md"
+      - "tests/test_cost_aware_liquidity_trap_v31.py"
+      - "tests/test_histdata_ingest.py"
 
 permissions:
   contents: read
@@ -32,14 +42,65 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  g13-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    outputs:
+      watchdog_run_id: ${{ steps.wait.outputs.run_id }}
+    steps:
+      - name: Require main branch
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || {
+            echo "LIQUIDITY_TRAP_V31_REQUIRES_MAIN_REF"
+            exit 1
+          }
+      - name: Wait for exact-SHA official G13 Watchdog success
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$GITHUB_SHA"
+          for attempt in $(seq 1 720); do
+            current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+            [[ "$current_main" == "$expected" ]] || {
+              echo "LIQUIDITY_TRAP_V31_MAIN_MOVED expected=$expected current=$current_main"
+              exit 1
+            }
+            payload="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-watchdog-m15.yml/runs?branch=main&per_page=100")"
+            state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; runs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS Watchdog M15" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; success=[r for r in runs if r.get("status")=="completed" and r.get("conclusion")=="success"]; pending=[r for r in runs if r.get("status") in {"queued","in_progress","waiting","requested","pending"}]; failed=[r for r in runs if r.get("status")=="completed" and r.get("conclusion") in {"failure","cancelled","timed_out","action_required","startup_failure"}]; print("SUCCESS|"+str(max(success,key=lambda x:x["id"])["id"]) if success else ("PENDING|" if pending else ("FAILED|"+str(max(failed,key=lambda x:x["id"])["id"]) if failed else "NOT_STARTED|")))' )"
+            case "$state" in
+              SUCCESS\|*)
+                run_id="${state#SUCCESS|}"
+                echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+                echo "LIQUIDITY_TRAP_V31_G13_GATE=PASS WATCHDOG_RUN_ID=$run_id SHA=$expected"
+                exit 0
+                ;;
+              FAILED\|*)
+                echo "LIQUIDITY_TRAP_V31_G13_GATE_FAILED RUN=${state#FAILED|} SHA=$expected"
+                exit 1
+                ;;
+              PENDING\|*|NOT_STARTED\|*)
+                echo "LIQUIDITY_TRAP_V31_WAIT attempt=$attempt state=$state SHA=$expected"
+                sleep 30
+                ;;
+            esac
+          done
+          echo "LIQUIDITY_TRAP_V31_G13_GATE_TIMEOUT SHA=$expected"
+          exit 1
+
   research:
+    needs: g13-gate
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      START: ${{ inputs.start }}
-      END: ${{ inputs.end }}
-      SPREAD: ${{ inputs.spread_pips }}
-      SLIPPAGE: ${{ inputs.slippage_pips }}
+      START: ${{ inputs.start || '2022-01-01' }}
+      END: ${{ inputs.end || '2026-01-01' }}
+      SPREAD: ${{ inputs.spread_pips || '0.5' }}
+      SLIPPAGE: ${{ inputs.slippage_pips || '0.2' }}
+      G13_WATCHDOG_RUN_ID: ${{ needs.g13-gate.outputs.watchdog_run_id }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -59,6 +120,26 @@ jobs:
           key: histdata-eurusd-liquidity-v31-${{ hashFiles('research/real_data/histdata_ingest.py') }}
           restore-keys: |
             histdata-eurusd-
+      - name: Record exact-SHA G13 gate lineage
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          payload = {
+              "workflow": "ForexAI G13 OOS Watchdog M15",
+              "watchdog_run_id": int(os.environ["G13_WATCHDOG_RUN_ID"]),
+              "result": "success",
+              "main_sha": os.environ["GITHUB_SHA"],
+              "branch": os.environ["GITHUB_REF"],
+              "research_window": {"start": os.environ["START"], "end_exclusive": os.environ["END"]},
+          }
+          Path("artifacts/liquidity_trap_v31_orchestration.json").write_text(
+              json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
+          )
+          print("LIQUIDITY_TRAP_V31_ORCHESTRATION_LINEAGE_OK", payload["watchdog_run_id"], payload["main_sha"])
+          PY
       - name: Compile and run deterministic unit tests
         run: |
           python -m py_compile research/optimization/cost_aware_liquidity_trap_v31.py
@@ -118,6 +199,7 @@ jobs:
           name: forexai-liquidity-trap-v31
           path: |
             artifacts/liquidity_trap_v31.json
+            artifacts/liquidity_trap_v31_orchestration.json
             data/real/normalized/EURUSD_M5_20220101_20251231.csv
             data/real/normalized/EURUSD_M5_20220101_20251231.manifest.json
           if-no-files-found: error
