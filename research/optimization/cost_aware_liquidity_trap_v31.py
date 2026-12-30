@@ -182,26 +182,32 @@ def build_events(d: pd.DataFrame, upper: np.ndarray, lower: np.ndarray, setup: s
             continue
         if setup=="sweep_mss":
             if pside:
-                if pside>0:
-                    pextreme=min(pextreme,l[i]); confirmed=np.isfinite(micro_h[i]) and c[i]>micro_h[i]
+                # The event bar is pstart; only the next six closed bars may confirm it.
+                if i-pstart>6:
+                    pside=0
                 else:
-                    pextreme=max(pextreme,h[i]); confirmed=np.isfinite(micro_l[i]) and c[i]<micro_l[i]
-                if confirmed:
-                    signal[i],anchor[i],level[i],depth[i]=pside,pextreme,plevel,pdepth; pside=0
-                elif i-pstart>6: pside=0
+                    if pside>0:
+                        pextreme=min(pextreme,l[i]); confirmed=np.isfinite(micro_h[i]) and c[i]>micro_h[i]
+                    else:
+                        pextreme=max(pextreme,h[i]); confirmed=np.isfinite(micro_l[i]) and c[i]<micro_l[i]
+                    if confirmed:
+                        signal[i],anchor[i],level[i],depth[i]=pside,pextreme,plevel,pdepth; pside=0
             if not pside:
                 if ds and not us: pside,plevel,pextreme=1,lower[i],l[i]; pstart,pdepth=i,dd/a
                 elif us and not ds: pside,plevel,pextreme=-1,upper[i],h[i]; pstart,pdepth=i,ud/a
             continue
         if setup=="failed_breakout":
             if pside:
-                if pside<0:
-                    pextreme=max(pextreme,h[i]); failed=c[i]<plevel-0.02*a
+                # A breakout can fail only during the next six closed bars.
+                if i-pstart>6:
+                    pside=0
                 else:
-                    pextreme=min(pextreme,l[i]); failed=c[i]>plevel+0.02*a
-                if failed:
-                    signal[i],anchor[i],level[i],depth[i]=pside,pextreme,plevel,pdepth; pside=0
-                elif i-pstart>6: pside=0
+                    if pside<0:
+                        pextreme=max(pextreme,h[i]); failed=c[i]<plevel-0.02*a
+                    else:
+                        pextreme=min(pextreme,l[i]); failed=c[i]>plevel+0.02*a
+                    if failed:
+                        signal[i],anchor[i],level[i],depth[i]=pside,pextreme,plevel,pdepth; pside=0
             if not pside:
                 ub=up_ok and c[i]>upper[i]+penetration_atr*a
                 db=dn_ok and c[i]<lower[i]-penetration_atr*a
