@@ -98,10 +98,16 @@ jobs:
           assert x['pre_oos_qualified_count'] >= x['pre_oos_shortlist_count']
           assert x['pre_oos_shortlist_count'] == len(x['validated_candidates']) <= 50
           assert x['final_champion_selected'] is False and x['promotion_performed'] is False
-          for c in x['top_20_diagnostics']:
-            for year in c['pre_oos']:
+          import os
+          base_rt=float(os.environ['SPREAD']) + 2.0*float(os.environ['SLIPPAGE'])
+          stress_rt=0.8 + 2.0*0.4
+          for candidate in x['top_20_diagnostics']:
+            for year in candidate['pre_oos']:
               m=year['metrics']
               assert m['entries']==m['exits'] and m['open_position'] is False
+              assert m['round_trip_cost_pips']==round(base_rt,4)
+            for year in candidate['pre_oos_stress']:
+              assert year['metrics']['round_trip_cost_pips']==round(stress_rt,4)
           print('LIQUIDITY_TRAP_V31_FAIL_CLOSED_OK',
                 x['pre_oos_qualified_count'],x['pre_oos_shortlist_count'],
                 x['validation_qualified_count'])
