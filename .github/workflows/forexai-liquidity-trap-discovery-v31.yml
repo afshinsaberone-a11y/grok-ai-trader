@@ -156,6 +156,14 @@ jobs:
             echo "LIQUIDITY_TRAP_V31_G13_BRANCH_NOT_MAIN"
             exit 1
           }
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || {
+            echo "LIQUIDITY_TRAP_V31_DISPATCH_REF_NOT_MAIN ref=$GITHUB_REF"
+            exit 1
+          }
+          [[ "$GITHUB_SHA" == "$G13_WATCHDOG_SHA" ]] || {
+            echo "LIQUIDITY_TRAP_V31_CODE_SHA_MISMATCH run_sha=$GITHUB_SHA g13_sha=$G13_WATCHDOG_SHA"
+            exit 1
+          }
           gh_api_retry() {
             local attempt output
             for attempt in 1 2 3 4 5; do
