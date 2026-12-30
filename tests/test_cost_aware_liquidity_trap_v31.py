@@ -115,3 +115,41 @@ def test_prepare_rejects_2026_oos_data():
                       "low":[1.0],"close":[1.1],"volume":[1.0]})
     with pytest.raises(ValueError,match="2026_OOS_DATA_MUST_REMAIN_HELD_OUT"):
         prepare(raw)
+
+
+def test_prior_ny_session_uses_1700_new_york_boundary():
+    idx = pd.to_datetime([
+        "2024-01-02T21:55:00Z",  # 16:55 New York: previous session
+        "2024-01-02T22:00:00Z",  # 17:00 New York: new session begins
+        "2024-01-02T22:05:00Z",
+    ], utc=True)
+    d = pd.DataFrame({
+        "Open": [1.1000, 1.1100, 1.1110],
+        "High": [1.1010, 1.1120, 1.1130],
+        "Low": [1.0990, 1.0880, 1.0870],
+        "Close": [1.1000, 1.1110, 1.1120],
+        "Volume": [1.0, 1.0, 1.0],
+    }, index=idx)
+    upper, lower = build_pool_levels(d, "prior_ny_session")
+    assert np.isnan(upper[0]) and np.isnan(lower[0])
+    assert upper[1] == pytest.approx(1.1010)
+    assert lower[1] == pytest.approx(1.0990)
+    assert upper[2] == pytest.approx(1.1010)
+
+
+def test_equal_swing_pool_waits_for_confirmed_pivot_cluster():
+    d = _with_atr(_bars(120))
+    d.loc[d.index[10], "High"] = 1.1010
+    d.loc[d.index[20], "High"] = 1.1011
+    upper, _lower = build_pool_levels(d, "equal_swing_96")
+    assert np.isnan(upper[95])
+    assert upper[96] == pytest.approx(1.10105)
+
+
+def test_round_50pip_pool_uses_strictly_adjacent_grid_levels():
+    d = _with_atr(_bars(4))
+    d.iloc[0, d.columns.get_loc("Close")] = 1.1031
+    upper, lower = build_pool_levels(d, "round_50pip")
+    assert np.isnan(upper[0]) and np.isnan(lower[0])
+    assert upper[1] == pytest.approx(1.1050)
+    assert lower[1] == pytest.approx(1.1000)
