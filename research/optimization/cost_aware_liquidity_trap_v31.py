@@ -333,7 +333,8 @@ def discover(d: pd.DataFrame, *, spread_pips: float=0.5, slippage_pips: float=0.
         results.append({"candidate":cid,"params":p,"discovery_score":score_discovery(base),
                         "pre_oos":base,"pre_oos_stress":stress,"pre_oos_pass":not reasons,"rejection_reasons":reasons})
     results.sort(key=lambda x:(-x["discovery_score"],x["candidate"]))
-    finalists=[x for x in results if x["pre_oos_pass"]][:MAX_FINALISTS]; validated=[]
+    qualified=[x for x in results if x["pre_oos_pass"]]
+    finalists=qualified[:MAX_FINALISTS]; validated=[]
     start,end=bounds[2025]
     for item in finalists:
         p=item["params"]; e=cache[(p["pool"],p["setup"],float(p["penetration_atr"]))]
@@ -342,7 +343,8 @@ def discover(d: pd.DataFrame, *, spread_pips: float=0.5, slippage_pips: float=0.
         reasons=_validation_reasons(base,stress)
         validated.append({**item,"validation_2025":base,"validation_2025_stress":stress,
                           "validation_pass":not reasons,"validation_rejection_reasons":reasons})
-    return {"candidate_total":len(results),"pre_oos_qualified_count":len(finalists),
+    return {"candidate_total":len(results),"pre_oos_qualified_count":len(qualified),
+            "pre_oos_shortlist_count":len(finalists),
             "validation_qualified_count":sum(x["validation_pass"] for x in validated),"champion":None,
             "top_20_diagnostics":results[:TOP_DIAGNOSTICS],"validated_candidates":validated,
             "pool_families":list(POOL_FAMILIES),"setup_families":list(SETUP_FAMILIES),
@@ -380,6 +382,7 @@ def main(argv: list[str] | None=None) -> int:
             "synthetic_fallback":False,"risk_fraction_per_trade":RISK_FRACTION}
     out=Path(a.output); out.parent.mkdir(parents=True,exist_ok=True); out.write_text(json.dumps(report,indent=2,sort_keys=True),encoding="utf-8")
     print(json.dumps({"candidate_total":result["candidate_total"],"pre_oos_qualified_count":result["pre_oos_qualified_count"],
+                      "pre_oos_shortlist_count":result["pre_oos_shortlist_count"],
                       "validation_qualified_count":result["validation_qualified_count"],"champion":None,"oos_loaded":False,"output":str(out)},indent=2))
     return 0
 
