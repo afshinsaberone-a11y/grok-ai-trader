@@ -92,7 +92,7 @@ def verify_dataset_manifest(data_path: Path, manifest_path: Path) -> dict[str, A
     return {"status":"VERIFIED","symbol":"EURUSD","timeframe":"M5","source":m["source"],
             "rows":int(len(ts)),"start":ts.min().isoformat(),"end":ts.max().isoformat(),
             "data_sha256":digest,"manifest_sha256":hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
-            "source_hash":source_hash.lower(),"synthetic_data":False,"oos_2026_loaded":False}
+            "source_hash":source_hash.lower(),"price_basis":"BID","spread_available_in_bars":False,\n            "synthetic_data":False,"oos_2026_loaded":False}
 
 
 def _equal_cluster_level(pivots: np.ndarray, tolerance: float) -> float:
@@ -231,25 +231,36 @@ def metrics(rs: list[float], holds: list[int], spread: float, slippage: float) -
             "profit_factor":round(float(pf),4) if pf!="inf" else "inf",
             "max_dd_pct":round(100.0*maxdd,3),"final_equity":round(equity,2),
             "avg_hold_bars":round(float(np.mean(holds)),2) if holds else 0.0,
-            "spread_pips_per_side":float(spread),"slippage_pips_per_side":float(slippage),
-            "round_trip_cost_pips":round(2.0*(spread+slippage),4),
-            "execution_model":"closed_signal_next_bar_open_adverse_cost_same_bar_sl_first"}
+            "assumed_bid_ask_spread_pips":float(spread),"slippage_pips_per_fill":float(slippage),
+            "round_trip_cost_pips":round(spread+2.0*slippage,4),
+            "execution_model":"histdata_bid_ohlc_spread_once_adverse_slippage_each_fill_short_triggers_on_ask_stop_first"}
 
 
 def backtest(d: pd.DataFrame, events: dict[str,np.ndarray], params: dict[str,Any], *,
              spread_pips: float, slippage_pips: float, start: pd.Timestamp, end: pd.Timestamp) -> dict[str,Any]:
+    """Backtest HistData BID OHLC with one full spread and adverse slippage per fill.
+
+    Long entries execute on Ask (Bid open + spread); short entries execute on Bid.
+    Long exits execute on Bid; short exits execute on Ask (Bid quote + spread).
+    Short stop/target triggers are checked against the synthetic Ask OHLC. Because
+    HistData M1 bars contain Bid only, spread is a fixed explicit assumption.
+    """
     if min(spread_pips,slippage_pips)<0: raise ValueError("LIQUIDITY_TRAP_COSTS_CANNOT_BE_NEGATIVE")
     idx=d.index; si=int(idx.searchsorted(start)); ei=int(idx.searchsorted(end))
     if ei<=si: return metrics([],[],spread_pips,slippage_pips)
     sig,anchors=events["signal"],events["anchor"]; atr=d["ATR"].to_numpy(float)
     o,h,l,c=(d[x].to_numpy(float) for x in ("Open","High","Low","Close"))
-    event_idx=np.flatnonzero(sig[si:ei])+si; cost=(spread_pips+slippage_pips)*PIP_SIZE
+    event_idx=np.flatnonzero(sig[si:ei])+si
+    spread=spread_pips*PIP_SIZE
+    slippage=slippage_pips*PIP_SIZE
     rs=[]; holds=[]; last_exit=si-1
     for i in event_idx:
         if i<last_exit or i+1>=ei: continue
         side,a,anc=int(sig[i]),float(atr[i]),float(anchors[i])
         if side not in (-1,1) or not np.isfinite(a) or a<=0 or not np.isfinite(anc): continue
-        entry_i=i+1; entry=float(o[entry_i])+side*cost
+        entry_i=i+1
+        bid_entry=float(o[entry_i])
+        entry=(bid_entry+spread+slippage) if side>0 else (bid_entry-slippage)
         stop=anc-side*float(params["stop_buffer_atr"])*a
         if (side>0 and stop>=entry) or (side<0 and stop<=entry): continue
         risk=abs(entry-stop)
@@ -257,17 +268,26 @@ def backtest(d: pd.DataFrame, events: dict[str,np.ndarray], params: dict[str,Any
         target=entry+side*float(params["rr"])*risk
         last_i=min(entry_i+int(params["max_hold_bars"])-1,ei-1); ex=None; exit_i=last_i
         for k in range(entry_i,last_i+1):
-            # Gaps through stops fill at worse open; target gaps get only target.
+            # Stops are evaluated before targets when both are touched in one bar.
+            # Gap-through stops fill at the worse opening quote; slippage is adverse.
             if side>0:
-                if o[k]<=stop: ex,exit_i=float(o[k]),k; break
-                if l[k]<=stop: ex,exit_i=stop,k; break
-                if o[k]>=target or h[k]>=target: ex,exit_i=target,k; break
+                # Long position: entry is Ask, exit triggers/fills on Bid.
+                if o[k]<=stop: ex,exit_i=float(o[k])-slippage,k; break
+                if l[k]<=stop: ex,exit_i=stop-slippage,k; break
+                if o[k]>=target or h[k]>=target: ex,exit_i=target-slippage,k; break
             else:
-                if o[k]>=stop: ex,exit_i=float(o[k]),k; break
-                if h[k]>=stop: ex,exit_i=stop,k; break
-                if o[k]<=target or l[k]<=target: ex,exit_i=target,k; break
-        if ex is None: ex,exit_i=float(c[last_i]),last_i
-        fill=ex-side*cost; r=side*(fill-entry)/risk
+                # Short position: entry is Bid, exit triggers/fills on Ask.
+                ask_open=float(o[k])+spread
+                ask_high=float(h[k])+spread
+                ask_low=float(l[k])+spread
+                if ask_open>=stop: ex,exit_i=ask_open+slippage,k; break
+                if ask_high>=stop: ex,exit_i=stop+slippage,k; break
+                if ask_open<=target or ask_low<=target: ex,exit_i=target+slippage,k; break
+        if ex is None:
+            # Time exit is a market exit: Bid for longs, Ask for shorts.
+            ex=(float(c[last_i])-slippage) if side>0 else (float(c[last_i])+spread+slippage)
+            exit_i=last_i
+        r=side*(ex-entry)/risk
         if not np.isfinite(r): continue
         rs.append(float(r)); holds.append(max(1,exit_i-entry_i+1)); last_exit=exit_i
     return metrics(rs,holds,spread_pips,slippage_pips)
