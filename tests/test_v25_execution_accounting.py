@@ -8,6 +8,8 @@ import pytest
 
 from research.optimization import cost_aware_adaptive_regime_switch_v25 as v25
 from research.optimization.cost_aware_adaptive_regime_switch_v25 import bt
+from research.real_data.manifest import build_manifest
+from research.real_data.validator import validate_ohlcv
 
 
 def _daily_bars(*, touch_both_on_final_bar: bool = False) -> pd.DataFrame:
@@ -142,3 +144,73 @@ def test_v25_cli_stops_before_reading_market_data_when_source_contract_is_hold(m
     assert observed["source"] == "HistData.com"
     assert observed["symbol"] == "EURUSD"
     assert observed["timeframe"] == "M1"
+
+
+def _write_real_m5_dataset(tmp_path: Path):
+    bars = _daily_bars()
+    raw = pd.DataFrame({
+        "timestamp": bars.index,
+        "open": bars["Open"].to_numpy(),
+        "high": bars["High"].to_numpy(),
+        "low": bars["Low"].to_numpy(),
+        "close": bars["Close"].to_numpy(),
+        "volume": np.ones(len(bars)),
+        "spread": np.full(len(bars), np.nan),
+    })
+    data_path = tmp_path / "EURUSD_M5_fixture.csv"
+    manifest_path = tmp_path / "EURUSD_M5_fixture.manifest.json"
+    raw.to_csv(data_path, index=False)
+    report = validate_ohlcv(raw, symbol="EURUSD", timeframe="M5")
+    manifest = build_manifest(
+        raw,
+        dataset_id="fixture-20240304",
+        symbol="EURUSD",
+        timeframe="M5",
+        source="HistData.com Generic ASCII M1 resampled to M5",
+        source_hash="a" * 64,
+        quality_status=report.status,
+        output_path=manifest_path,
+        dataset_path=data_path,
+    )
+    return data_path, manifest_path, manifest
+
+
+def test_real_dataset_requires_matching_histdata_manifest(tmp_path: Path) -> None:
+    data_path, manifest_path, manifest = _write_real_m5_dataset(tmp_path)
+
+    raw, provenance = v25.verify_real_dataset_manifest(
+        data_path, manifest_path, timeframe="M5"
+    )
+
+    assert len(raw) == manifest["rows"]
+    assert provenance["verified"] is True
+    assert provenance["dataset_sha256"] == manifest["data_sha256"]
+    assert provenance["source"] == "HistData.com Generic ASCII M1 resampled to M5"
+
+
+def test_real_dataset_rejects_tampered_bytes_after_manifest_creation(tmp_path: Path) -> None:
+    data_path, manifest_path, _ = _write_real_m5_dataset(tmp_path)
+    with data_path.open("ab") as handle:
+        handle.write(b"\\n")
+
+    with pytest.raises(RuntimeError, match="REAL_DATA_MANIFEST_DATA_HASH_MISMATCH"):
+        v25.verify_real_dataset_manifest(data_path, manifest_path, timeframe="M5")
+
+
+def test_real_dataset_rejects_manifest_timeframe_mismatch(tmp_path: Path) -> None:
+    import json
+
+    data_path, manifest_path, manifest = _write_real_m5_dataset(tmp_path)
+    manifest["timeframe"] = "M1"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="REAL_DATA_MANIFEST_TIMEFRAME_MISMATCH"):
+        v25.verify_real_dataset_manifest(data_path, manifest_path, timeframe="M5")
+
+
+def test_real_dataset_rejects_missing_manifest(tmp_path: Path) -> None:
+    data_path, manifest_path, _ = _write_real_m5_dataset(tmp_path)
+    manifest_path.unlink()
+
+    with pytest.raises(RuntimeError, match="REAL_DATA_MANIFEST_REQUIRED"):
+        v25.verify_real_dataset_manifest(data_path, manifest_path, timeframe="M5")
