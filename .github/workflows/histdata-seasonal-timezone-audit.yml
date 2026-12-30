@@ -8,6 +8,8 @@ on:
       - ".github/workflows/histdata-seasonal-timezone-audit.yml"
       - "scripts/audit_histdata_timezone.py"
       - "scripts/audit_histdata_duplicate_variants.py"
+      - "scripts/audit_histdata_multiyear_timezone.py"
+      - "tests/test_histdata_multiyear_timezone.py"
 
 permissions:
   contents: read
@@ -78,6 +80,36 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: python scripts/audit_histdata_duplicate_variants.py
+      - name: Compute multi-year UTC reference windows
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python - <<'PY' >> "$GITHUB_ENV"
+          from scripts.audit_histdata_multiyear_timezone import reference_spans
+          for year in (2022, 2023, 2024, 2025):
+              for season, (start, end) in reference_spans(year).items():
+                  print(f"Y{year}_{season.upper()}_FROM={start.isoformat()}")
+                  print(f"Y{year}_{season.upper()}_TO={end.isoformat()}")
+          PY
+      - name: Download real Dukascopy M1 seasonal references for 2022-2025
+        run: |
+          set -euo pipefail
+          mkdir -p data/dukascopy-multiyear
+          for year in 2022 2023 2024 2025; do
+            for season in winter spring summer autumn; do
+              from_key="Y${year}_${season^^}_FROM"
+              to_key="Y${year}_${season^^}_TO"
+              from_date="${!from_key}"
+              to_date="${!to_key}"
+              echo "DUKASCOPY_MULTIYEAR_DOWNLOAD year=$year season=$season from=$from_date to=$to_date"
+              npx --yes dukascopy-node -i eurusd -from "$from_date" -to "$to_date" -t m1 -f csv -dir data/dukascopy-multiyear -fn "eurusd-${year}-${season}"
+              test -s "data/dukascopy-multiyear/eurusd-${year}-${season}.csv"
+            done
+          done
+      - name: Compare HistData and Dukascopy across 2022-2025 seasonal and DST windows
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python scripts/audit_histdata_multiyear_timezone.py --years 2022,2023,2024,2025
       - name: Publish audit summary
         if: always()
         run: |
@@ -102,6 +134,21 @@ jobs:
                   print(f"- Fixed EST within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']} (exact {r['exact_ohlc_matches']}, hard mismatches {r['hard_mismatches']}, duplicate overlaps excluded {r['overlapping_conflicting_duplicate_timestamp_groups_excluded']})")
               else:
                   print(f"- America/New_York within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']} (exact {r['exact_ohlc_matches']}, hard mismatches {r['hard_mismatches']}, duplicate overlaps excluded {r['overlapping_conflicting_duplicate_timestamp_groups_excluded']})")
+          PY
+          fi
+      - name: Publish multi-year timezone comparison summary
+        if: always()
+        run: |
+          if [ -s artifacts/histdata-multiyear-timezone-audit.json ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          p=json.load(open("artifacts/histdata-multiyear-timezone-audit.json"))
+          print("# HistData 2022–2025 multi-year timezone cross-check")
+          print("Decision: " + p["decision"])
+          for mapping, summary in p["mapping_summaries"].items():
+              print(f"- {mapping}: within 0.5 pip {summary['within_0_5pip_ohlc_matches']}/{summary['common_timestamps']}; exact {summary['exact_ohlc_matches']}; weighted ratio {summary['weighted_match_ratio']}")
+          for r in p["reports"]:
+              print(f"- {r['year']} {r['window']} {r['mapping']}: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']} (coverage {r['coverage_ratio_vs_dukascopy']})")
           PY
           fi
       - name: Publish duplicate-variant comparison summary
@@ -132,6 +179,9 @@ jobs:
           path: |
             artifacts/histdata-timezone-audit.json
             artifacts/histdata-duplicate-variant-audit.json
+            artifacts/histdata-multiyear-timezone-audit.json
             data/dukascopy/
+            data/dukascopy-multiyear/
             data/histdata/
+            data/histdata-multiyear/
           if-no-files-found: warn
