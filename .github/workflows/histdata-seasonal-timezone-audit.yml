@@ -68,6 +68,9 @@ jobs:
           print("# HistData seasonal and DST-boundary timezone audit")
           print()
           print("Conclusion: " + p["conclusion"])
+          print("Market-data use decision: " + p["market_data_use_decision"])
+          print("Conflicting duplicate timestamp groups: " + str(p["conflicting_duplicate_timestamp_groups_total"]))
+          print("Conflicting duplicate source rows: " + str(p["conflicting_duplicate_source_rows_total"]))
           print()
           print("## Source archive integrity")
           for month, a in p["archive_sha256_and_quality"].items():
@@ -75,10 +78,10 @@ jobs:
           for r in p["reports"]:
               if r["mapping"] == "fixed_est":
                   print()
-                  print(f"## {r['window']} — expected {r['expected_mapping']}, NY UTC offset {r['new_york_utc_offset_hours']}")
-                  print(f"- Fixed EST within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']}")
+                  print(f"## {r['window']} — New York seasonal reference {r['new_york_rule_mapping']}, NY UTC offset {r['new_york_utc_offset_hours']}")
+                  print(f"- Fixed EST within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']} (exact {r['exact_ohlc_matches']}, hard mismatches {r['hard_mismatches']})")
               else:
-                  print(f"- America/New_York within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']}")
+                  print(f"- America/New_York within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']} (exact {r['exact_ohlc_matches']}, hard mismatches {r['hard_mismatches']})")
           PY
           fi
       - name: Upload raw-data timezone evidence
