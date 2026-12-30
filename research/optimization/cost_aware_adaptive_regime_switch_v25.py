@@ -291,7 +291,7 @@ def verify_real_dataset_manifest(data_path: Path, manifest_path: Path, *, timefr
     if timestamps.max().isoformat() != manifest.get("end"):
         raise RuntimeError("REAL_DATA_MANIFEST_END_MISMATCH")
 
-    report = validate_ohlcv(raw, symbol="EURUSD", timeframe=timeframe)
+    report = validate_ohlcv(raw, symbol="EURUSD", timeframe=timeframe, require_complete_bars=True)
     if report.status != "PASS":
         raise RuntimeError(f"REAL_DATA_REQUIRED:dataset_quality_not_pass:{report.to_dict()}")
 
