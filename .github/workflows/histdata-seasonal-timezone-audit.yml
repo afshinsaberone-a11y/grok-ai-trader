@@ -79,9 +79,9 @@ jobs:
               if r["mapping"] == "fixed_est":
                   print()
                   print(f"## {r['window']} — New York seasonal reference {r['new_york_rule_mapping']}, NY UTC offset {r['new_york_utc_offset_hours']}")
-                  print(f"- Fixed EST within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']} (exact {r['exact_ohlc_matches']}, hard mismatches {r['hard_mismatches']})")
+                  print(f"- Fixed EST within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']} (exact {r['exact_ohlc_matches']}, hard mismatches {r['hard_mismatches']}, duplicate overlaps excluded {r['overlapping_conflicting_duplicate_timestamp_groups_excluded']})")
               else:
-                  print(f"- America/New_York within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']} (exact {r['exact_ohlc_matches']}, hard mismatches {r['hard_mismatches']})")
+                  print(f"- America/New_York within 0.5 pip: {r['within_0_5pip_ohlc_matches']}/{r['common_timestamps']} (exact {r['exact_ohlc_matches']}, hard mismatches {r['hard_mismatches']}, duplicate overlaps excluded {r['overlapping_conflicting_duplicate_timestamp_groups_excluded']})")
           PY
           fi
       - name: Upload raw-data timezone evidence
