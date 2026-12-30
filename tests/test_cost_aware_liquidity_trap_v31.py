@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from research.optimization.cost_aware_liquidity_trap_v31 import (
-    backtest, build_events, build_pool_levels, catalog, prepare, verify_dataset_manifest,
+    backtest, build_events, build_pool_levels, catalog, discover, prepare, verify_dataset_manifest,
 )
 
 def _bars(n: int = 120) -> pd.DataFrame:
@@ -153,3 +153,24 @@ def test_round_50pip_pool_uses_strictly_adjacent_grid_levels():
     assert np.isnan(upper[0]) and np.isnan(lower[0])
     assert upper[1] == pytest.approx(1.1050)
     assert lower[1] == pytest.approx(1.1000)
+
+
+def test_discover_distinguishes_pre_oos_shortlisting_from_final_selection(monkeypatch):
+    def passing_backtest(_data, _events, _params, **_kwargs):
+        return {
+            "trades": 100, "entries": 100, "exits": 100,
+            "open_position": False, "profit_factor": 1.5,
+            "expectancy_R": 0.1, "total_R": 10.0, "max_dd_pct": 5.0,
+        }
+
+    monkeypatch.setattr(
+        "research.optimization.cost_aware_liquidity_trap_v31.backtest",
+        passing_backtest,
+    )
+    result = discover(_with_atr(_bars()))
+    assert result["pre_oos_shortlisting_performed"] is True
+    assert result["final_champion_selected"] is False
+    assert result["promotion_performed"] is False
+    assert result["selection_performed"] is False
+    assert result["pre_oos_qualified_count"] == 50
+    assert result["validation_qualified_count"] == 50
