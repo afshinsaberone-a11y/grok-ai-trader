@@ -45,6 +45,8 @@ jobs:
           npx --yes dukascopy-node -i eurusd -from 2026-07-01 -to 2026-07-04 -t m1 -f csv -dir data/dukascopy -fn eurusd-jul-2026
           test -s data/dukascopy/eurusd-jul-2026.csv
       - name: Compare original HistData timestamps under both timezone contracts
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         run: python scripts/audit_histdata_timezone.py
       - name: Publish audit summary
         if: always()
