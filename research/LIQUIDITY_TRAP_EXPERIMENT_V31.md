@@ -66,3 +66,12 @@ The workflow requires a HistData EURUSD M5 manifest with `quality_status=PASS`, 
 HistData's official specification states that bar-based OHLC prices are based on tick Bid, Ask is included only in Tick Generic ASCII, and timestamps are fixed EST without DST. The ingest parser and execution model now explicitly follow those source conventions. [HistData FAQ](https://www.histdata.com/f-a-q/).
 
 **No profitability result is asserted until the real-data workflow has actually completed.**
+
+
+## 6. Mandatory HistData source-contract approval gate
+
+**Current data status: HOLD — v31 market-data ingestion is blocked.** A separate real-data seasonal audit found that fixed EST (UTC-05:00) aligns with Dukascopy in the January 2026 sample but fails materially in the July 2026 sample, where America/New_York with DST aligns closely. The July 2026 monthly HistData archive also contains four conflicting duplicate timestamps (eight source rows). These empirical observations contradict the published fixed-EST/no-DST description and do not authorize a silent timezone change or arbitrary duplicate-row selection.
+
+The repository now stores the explicit status in `research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json`. The v31 workflow must call `research.real_data.source_contract` before ingesting any HistData bars. Unless the source contract is explicitly marked `VERIFIED`, approved for research, scoped to EURUSD M1/M5, and accompanied by a timezone plus verification evidence, the workflow exits with `REAL_DATA_SOURCE_CONTRACT_HOLD` and preserves the status artifact. Unit tests cover the HOLD, missing evidence and approved states.
+
+This gate is not a relaxation or replacement of the OHLCV quality validator. Both source-contract verification and the existing strict real-data validation must pass before any candidate statistics can be produced. A structurally PASS manifest alone is insufficient to establish correct UTC alignment.
