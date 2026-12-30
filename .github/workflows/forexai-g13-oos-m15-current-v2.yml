@@ -212,31 +212,67 @@ jobs:
           set -euo pipefail
           DATA="$(find data/real/normalized -type f -name "EURUSD_M1_20250101_${END_TAG}.csv" | sort | head -n1)"
           test -n "$DATA"
+          MANIFEST="${DATA%.csv}.manifest.json"
+          test -s "$MANIFEST"
           echo "DATA=$DATA" >> "$GITHUB_ENV"
+          echo "MANIFEST=$MANIFEST" >> "$GITHUB_ENV"
           echo "M1_DATASET=$DATA"
+          echo "M1_MANIFEST=$MANIFEST"
 
       - name: Build M15 OOS dataset from real M1
         shell: bash
         run: |
-          DATASET="$DATA" END_TAG="$END_TAG" python - <<'PY'
-          import os
+          DATASET="$DATA" SOURCE_MANIFEST="$MANIFEST" END_TAG="$END_TAG" python - <<'PY'
+          import json, os
           import pandas as pd
           from pathlib import Path
+          from research.real_data.manifest import build_manifest, sha256_file
           from research.real_data.normalizer import resample_ohlcv
           from research.real_data.validator import validate_ohlcv
+
           src=Path(os.environ['DATASET'])
+          source_manifest_path=Path(os.environ['SOURCE_MANIFEST'])
+          source_manifest=json.loads(source_manifest_path.read_text(encoding='utf-8'))
+          if source_manifest.get('symbol')!='EURUSD' or source_manifest.get('timeframe')!='M1':
+              raise SystemExit('REAL_DATA_REQUIRED: parent M1 manifest scope mismatch')
+          if source_manifest.get('quality_status')!='PASS':
+              raise SystemExit('REAL_DATA_REQUIRED: parent M1 manifest is not PASS')
+          if source_manifest.get('data_sha256')!=sha256_file(src):
+              raise SystemExit('REAL_DATA_REQUIRED: parent M1 data hash mismatch')
+
           d=pd.read_csv(src,parse_dates=['timestamp'])
           d['timestamp']=pd.to_datetime(d['timestamp'],utc=True)
           m15=resample_ohlcv(d,'15min',symbol='EURUSD',source='Dukascopy')
-          report=validate_ohlcv(m15,symbol='EURUSD',timeframe='M15')
+          report=validate_ohlcv(
+              m15, symbol='EURUSD', timeframe='M15',
+              require_complete_bars=True,
+          )
           if report.status != 'PASS':
               raise SystemExit(f'REAL_DATA_REQUIRED: M15 validation failed: {report.to_dict()}')
+
           out=Path(f"data/real/normalized/EURUSD_M15_20250101_{os.environ['END_TAG']}.csv")
+          out.parent.mkdir(parents=True,exist_ok=True)
           m15.to_csv(out,index=False)
+          manifest=build_manifest(
+              m15,
+              dataset_id=f"20250101_{os.environ['END_TAG']}",
+              symbol='EURUSD',
+              timeframe='M15',
+              source=f"{source_manifest['source']} -> session-aware M15 resample",
+              source_hash=source_manifest['source_hash'],
+              quality_status=report.status,
+              dataset_path=out,
+          )
+          manifest['parent_manifest_sha256']=sha256_file(source_manifest_path)
+          manifest['parent_data_sha256']=source_manifest['data_sha256']
+          manifest_path=out.with_suffix('.manifest.json')
+          manifest_path.write_text(json.dumps(manifest,indent=2,sort_keys=True),encoding='utf-8')
           print(report.to_dict())
           print('M15_DATASET',out,len(m15))
+          print('M15_MANIFEST',manifest_path,sha256_file(manifest_path))
           PY
           echo "DATA=data/real/normalized/EURUSD_M15_20250101_${END_TAG}.csv" >> "$GITHUB_ENV"
+          echo "DATA_MANIFEST=data/real/normalized/EURUSD_M15_20250101_${END_TAG}.manifest.json" >> "$GITHUB_ENV"
 
       - name: Verify frozen handoff and strict OOS boundary
         run: |
@@ -271,6 +307,7 @@ jobs:
         run: |
           python -m research.optimization.g13_oos_m15 \
             --data "$DATA" \
+            --data-manifest "$DATA_MANIFEST" \
             --handoff artifacts/g13/frozen/g13-candidate-handoff-m15.json \
             --output artifacts/g13-oos-m15-2026.json
 
@@ -280,6 +317,14 @@ jobs:
           import json
           r=json.load(open('artifacts/g13-oos-m15-2026.json',encoding='utf-8'))
           assert r['real_data_only'] is True
+          provenance=r['data_provenance']
+          assert provenance['status']=='VERIFIED'
+          assert provenance['symbol']=='EURUSD' and provenance['timeframe']=='M15'
+          assert provenance['synthetic_data'] is False
+          assert len(provenance['dataset_sha256'])==64
+          assert len(provenance['manifest_sha256'])==64
+          assert len(provenance['source_hash'])==64
+          assert len(provenance['parent_manifest_sha256'])==64
           assert r['research_scope']['timeframe']=='M15'
           assert r['research_scope']['evaluation_year']==2026
           assert r['candidate_count']==16
@@ -302,6 +347,8 @@ jobs:
           path: |
             artifacts/g13/frozen/g13-candidate-handoff-m15.json
             artifacts/g13-oos-m15-2026.json
+            data/real/normalized/EURUSD_M1_20250101_${{ env.END_TAG }}.manifest.json
+            data/real/normalized/EURUSD_M15_20250101_${{ env.END_TAG }}.manifest.json
           if-no-files-found: error
 # Refresh marker 2026-10-06: trigger exact-SHA evidence refresh after resolver fix.
 # Exact-SHA refresh 2026-10-06: regenerate official evidence after Promotion candidate-scope hardening.

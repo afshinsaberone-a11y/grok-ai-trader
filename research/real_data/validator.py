@@ -33,12 +33,51 @@ class QualityReport:
         return asdict(self)
 
 
-def _is_weekend_crossing(previous: pd.Timestamp, current: pd.Timestamp) -> bool:
-    """Return True when a gap crosses Saturday or Sunday."""
-    if current <= previous:
-        return False
-    days = pd.date_range(previous.normalize(), current.normalize(), freq="D")
-    return bool((days.dayofweek >= 5).any())
+FX_SESSION_TIMEZONE = "America/New_York"
+FX_SESSION_CLOSE_MINUTE = 17 * 60
+
+
+def _is_eurusd_session_bar(timestamp: pd.Timestamp) -> bool:
+    """Whether an EURUSD bar start falls inside the documented weekly FX session.
+
+    Dukascopy defines the EURUSD session as Sunday 17:00 through Friday
+    17:00 America/New_York. ZoneInfo-backed pandas conversion follows US DST,
+    yielding 21:00 UTC in summer and 22:00 UTC in winter.
+    """
+    local = timestamp.tz_convert(FX_SESSION_TIMEZONE)
+    weekday = local.weekday()
+    minute_of_day = local.hour * 60 + local.minute
+    return (
+        (weekday == 6 and minute_of_day >= FX_SESSION_CLOSE_MINUTE)
+        or weekday in {0, 1, 2, 3}
+        or (weekday == 4 and minute_of_day < FX_SESSION_CLOSE_MINUTE)
+    )
+
+
+def _missing_expected_session_bars(
+    previous: pd.Timestamp,
+    current: pd.Timestamp,
+    expected: pd.Timedelta,
+) -> int:
+    """Count missing grid bars only while EURUSD is scheduled to be trading."""
+    if current - previous <= expected:
+        return 0
+    first_missing = previous + expected
+    last_missing = current - expected
+    if first_missing > last_missing:
+        return 0
+    candidates = pd.date_range(first_missing, last_missing, freq=expected)
+    if candidates.empty:
+        return 0
+    local = candidates.tz_convert(FX_SESSION_TIMEZONE)
+    minute_of_day = local.hour * 60 + local.minute
+    weekday = local.weekday
+    in_session = (
+        ((weekday == 6) & (minute_of_day >= FX_SESSION_CLOSE_MINUTE))
+        | ((weekday >= 0) & (weekday <= 3))
+        | ((weekday == 4) & (minute_of_day < FX_SESSION_CLOSE_MINUTE))
+    )
+    return int(in_session.sum())
 
 
 def validate_ohlcv(
@@ -82,9 +121,10 @@ def validate_ohlcv(
         ordered = timestamps.sort_values()
         expected = pd.Timedelta(freq)
         for previous, current in zip(ordered.iloc[:-1], ordered.iloc[1:]):
-            delta = current - previous
-            if delta > expected and not _is_weekend_crossing(previous, current):
-                missing_bars += max(0, int(delta / expected) - 1)
+            if current - previous > expected:
+                missing_bars += _missing_expected_session_bars(
+                    previous, current, expected
+                )
 
     suspicious = int((timestamps < pd.Timestamp("2000-01-01", tz="UTC")).sum())
     suspicious += int((timestamps > pd.Timestamp.now(tz="UTC") + pd.Timedelta(days=2)).sum())
@@ -97,7 +137,10 @@ def validate_ohlcv(
     if df["spread"].isna().all():
         notes.append("Spread unavailable in source; represented explicitly as NaN.")
     if missing_bars:
-        notes.append(f"Detected {missing_bars} missing intraday bars; no bars were synthesized.")
+        notes.append(
+            f"Detected {missing_bars} missing expected EURUSD session bars; "
+            "weekly closure and New York DST were excluded, and no bars were synthesized."
+        )
     return QualityReport(
         status=status,
         symbol=symbol,

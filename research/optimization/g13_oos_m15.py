@@ -127,9 +127,70 @@ def canonical_hash(params: dict) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def verify_data_manifest(
+    data_path: Path,
+    manifest_path: Path | None,
+    dataset: pd.DataFrame,
+) -> dict:
+    """Bind the OOS result to a hashed real Dukascopy M15 dataset manifest."""
+    if manifest_path is None or not manifest_path.is_file():
+        raise RuntimeError("G13_OOS_DATA_MANIFEST_REQUIRED")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("symbol") != "EURUSD" or manifest.get("timeframe") != "M15":
+        raise RuntimeError("G13_OOS_DATA_MANIFEST_SCOPE_MISMATCH")
+    if manifest.get("quality_status") != "PASS":
+        raise RuntimeError("G13_OOS_DATA_MANIFEST_NOT_PASS")
+    source = str(manifest.get("source", ""))
+    if "Dukascopy" not in source:
+        raise RuntimeError("G13_OOS_DATA_SOURCE_NOT_DUKASCOPY")
+
+    def require_sha256(value: object, code: str) -> str:
+        value = str(value or "")
+        if len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value.lower()):
+            raise RuntimeError(code)
+        return value.lower()
+
+    dataset_sha256 = hashlib.sha256(data_path.read_bytes()).hexdigest()
+    if manifest.get("data_sha256") != dataset_sha256:
+        raise RuntimeError("G13_OOS_DATASET_SHA256_MISMATCH")
+    if int(manifest.get("rows", -1)) != len(dataset):
+        raise RuntimeError("G13_OOS_DATASET_ROW_COUNT_MISMATCH")
+
+    timestamps = pd.to_datetime(dataset["timestamp"], utc=True, errors="raise")
+    start = timestamps.min().isoformat()
+    end = timestamps.max().isoformat()
+    if manifest.get("start") != start or manifest.get("end") != end:
+        raise RuntimeError("G13_OOS_DATASET_TIME_RANGE_MISMATCH")
+
+    source_hash = require_sha256(manifest.get("source_hash"), "G13_OOS_SOURCE_HASH_INVALID")
+    parent_manifest_sha256 = require_sha256(
+        manifest.get("parent_manifest_sha256"), "G13_OOS_PARENT_MANIFEST_HASH_MISSING"
+    )
+    parent_data_sha256 = require_sha256(
+        manifest.get("parent_data_sha256"), "G13_OOS_PARENT_DATA_HASH_MISSING"
+    )
+    return {
+        "status": "VERIFIED",
+        "symbol": "EURUSD",
+        "timeframe": "M15",
+        "source": source,
+        "rows": int(len(dataset)),
+        "start": start,
+        "end": end,
+        "dataset_sha256": dataset_sha256,
+        "manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        "source_hash": source_hash,
+        "parent_manifest_sha256": parent_manifest_sha256,
+        "parent_data_sha256": parent_data_sha256,
+        "synthetic_data": False,
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
+    ap.add_argument("--data-manifest")
     ap.add_argument("--handoff", required=True)
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
@@ -147,7 +208,14 @@ def main() -> None:
     assert policy["robustness_may_not_select"] is True
     assert policy["validation_must_approve"] is True
 
-    d = prep_oos(pd.read_csv(args.data))
+    data_path = Path(args.data)
+    raw_dataset = pd.read_csv(data_path)
+    data_provenance = verify_data_manifest(
+        data_path,
+        Path(args.data_manifest) if args.data_manifest else None,
+        raw_dataset,
+    )
+    d = prep_oos(raw_dataset)
     oos = d[(d.index >= OOS_START) & (d.index < OOS_END)]
     if oos.empty:
         raise RuntimeError("G13_OOS_DATA_EMPTY")
@@ -170,12 +238,13 @@ def main() -> None:
         "schema_version": "forexai.g13.oos_m15.2026.v1",
         "research_scope": {"symbol": "EURUSD", "timeframe": "M15", "evaluation_year": 2026},
         "data_scope": {"warmup_start": str(d.index.min()), "oos_start": OOS_START.isoformat(), "oos_end": OOS_END.isoformat(), "oos_rows": int(len(oos))},
+        "data_provenance": data_provenance,
         "candidate_count": len(results),
         "oos_pass_count": sum(x["oos_pass"] for x in results),
         "selection_performed": False,
         "optimization_enabled": False,
         "parameters_frozen": True,
-        "real_data_only": True,
+        "real_data_only": data_provenance["status"] == "VERIFIED",
         "oos": {"status": "EVALUATED", "evaluated": True, "optimization_allowed": False, "selection_allowed": False, "warmup_only_before_oos": True},
         "promotion_gate": {"ea_generation_allowed": False},
         "source_validation_run_id": h["source_validation_run_id"],
