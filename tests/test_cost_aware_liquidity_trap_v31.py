@@ -93,8 +93,10 @@ def test_backtest_costs_and_entry_exit_equivalence():
                     end=d.index[-1]+pd.Timedelta(minutes=5))
     assert result["trades"]==1 and result["trades"]==result["entries"]==result["exits"]
     assert result["open_position"] is False
-    assert result["round_trip_cost_pips"]==pytest.approx(1.4)
-    assert result["execution_model"]=="closed_signal_next_bar_open_adverse_cost_same_bar_sl_first"
+    assert result["round_trip_cost_pips"]==pytest.approx(0.9)
+    assert result["assumed_bid_ask_spread_pips"]==pytest.approx(0.5)
+    assert result["slippage_pips_per_fill"]==pytest.approx(0.2)
+    assert result["execution_model"]=="histdata_bid_ohlc_spread_once_adverse_slippage_each_fill_short_triggers_on_ask_stop_first"
 
 def test_manifest_binds_file_bytes_and_rejects_tampering(tmp_path: Path):
     path=tmp_path/"m5.csv"; idx=pd.date_range("2025-01-01",periods=2,freq="5min",tz="UTC")
@@ -181,7 +183,7 @@ def test_discover_distinguishes_pre_oos_shortlisting_from_final_selection(monkey
 def test_short_stop_triggers_on_ask_even_when_bid_high_stays_below_stop():
     d=_with_atr(_bars())
     d.iloc[21,d.columns.get_loc("Open")]=1.1000
-    d.iloc[21,d.columns.get_loc("High")]=1.10026
+    d.iloc[21,d.columns.get_loc("High")]=1.10030
     d.iloc[21,d.columns.get_loc("Low")]=1.09980
     d.iloc[21,d.columns.get_loc("Close")]=1.1000
     e={"signal":np.zeros(len(d),dtype=np.int8),"anchor":np.full(len(d),np.nan),
@@ -191,10 +193,11 @@ def test_short_stop_triggers_on_ask_even_when_bid_high_stays_below_stop():
         d,e,{"stop_buffer_atr":0.3,"rr":1.5,"max_hold_bars":1},
         spread_pips=0.5,slippage_pips=0.2,start=d.index[0],
         end=d.index[-1]+pd.Timedelta(minutes=5))
-    # Bid high 1.10026 is below the 1.10028 stop, but Ask high is 1.10031.
-    # Ask stop fill is 1.10028 + 0.2 pip adverse slippage.
+    # Bid high 1.10030 is below the 1.10033 stop, but Ask high is 1.10035.
+    # The short stop is based on the BID extreme translated to Ask (+spread),
+    # and fills at 1.10033 + 0.2 pip adverse slippage.
     assert result["trades"]==1
-    assert result["total_R"]==pytest.approx(-1.067,abs=0.001)
+    assert result["total_R"]==pytest.approx(-1.057,abs=0.001)
     assert result["round_trip_cost_pips"]==pytest.approx(0.9)
 
 
