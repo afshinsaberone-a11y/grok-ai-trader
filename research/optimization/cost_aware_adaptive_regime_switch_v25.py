@@ -13,6 +13,7 @@ from research.optimization.cost_aware_gate_v14 import (
  VALIDATION_MAX_DD_PCT,VALIDATION_MIN_TRADES)
 from research.optimization.execution_contract_v1 import validate_ohlc
 from research.real_data.source_contract import require_approved_source_contract
+from research.real_data.validator import validate_ohlcv
 
 PIP=.0001;RISK=.005;MAX_HOLD=30;TOP_N=20;TIMEFRAMES=("M1","M5","M15")
 
@@ -247,11 +248,77 @@ def gate(pre):
     if sum(by[y]['expectancy_R']>0 for y in PRE_OOS_YEARS)<MIN_PROFITABLE_YEARS:bad.append('profitable_years<3')
     return bad
 
+
+
+def verify_real_dataset_manifest(data_path: Path, manifest_path: Path, *, timeframe: str):
+    """Require a HistData provenance manifest and verify the exact dataset bytes."""
+    if not data_path.is_file():
+        raise RuntimeError(f"REAL_DATA_REQUIRED:dataset_file_missing:{data_path}")
+    if not manifest_path.is_file():
+        raise RuntimeError(f"REAL_DATA_MANIFEST_REQUIRED:missing:{manifest_path}")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"REAL_DATA_MANIFEST_INVALID:{manifest_path}:{exc}") from exc
+
+    if manifest.get("symbol") != "EURUSD":
+        raise RuntimeError(f"REAL_DATA_MANIFEST_SYMBOL_MISMATCH:{manifest.get('symbol')}")
+    if manifest.get("timeframe") != timeframe:
+        raise RuntimeError(f"REAL_DATA_MANIFEST_TIMEFRAME_MISMATCH:{manifest.get('timeframe')}:{timeframe}")
+    if not str(manifest.get("source", "")).startswith("HistData.com Generic ASCII M1"):
+        raise RuntimeError(f"REAL_DATA_MANIFEST_SOURCE_MISMATCH:{manifest.get('source')}")
+    if manifest.get("timezone") != "UTC":
+        raise RuntimeError(f"REAL_DATA_MANIFEST_TIMEZONE_MISMATCH:{manifest.get('timezone')}")
+    if manifest.get("quality_status") != "PASS":
+        raise RuntimeError(f"REAL_DATA_MANIFEST_QUALITY_NOT_PASS:{manifest.get('quality_status')}")
+    for field in ("source_hash", "data_sha256"):
+        value = str(manifest.get(field, ""))
+        if len(value) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in value):
+            raise RuntimeError(f"REAL_DATA_MANIFEST_HASH_INVALID:{field}")
+
+    data_sha256 = hashlib.sha256(data_path.read_bytes()).hexdigest()
+    if data_sha256.lower() != str(manifest["data_sha256"]).lower():
+        raise RuntimeError("REAL_DATA_MANIFEST_DATA_HASH_MISMATCH")
+
+    raw = pd.read_csv(data_path)
+    if len(raw) != int(manifest.get("rows", -1)):
+        raise RuntimeError(f"REAL_DATA_MANIFEST_ROW_COUNT_MISMATCH:{len(raw)}:{manifest.get('rows')}")
+    timestamps = pd.to_datetime(raw.get("timestamp"), utc=True, errors="coerce")
+    if timestamps.isna().any() or timestamps.empty:
+        raise RuntimeError("REAL_DATA_REQUIRED:invalid_or_empty_timestamps")
+    if timestamps.min().isoformat() != manifest.get("start"):
+        raise RuntimeError("REAL_DATA_MANIFEST_START_MISMATCH")
+    if timestamps.max().isoformat() != manifest.get("end"):
+        raise RuntimeError("REAL_DATA_MANIFEST_END_MISMATCH")
+
+    report = validate_ohlcv(raw, symbol="EURUSD", timeframe=timeframe)
+    if report.status != "PASS":
+        raise RuntimeError(f"REAL_DATA_REQUIRED:dataset_quality_not_pass:{report.to_dict()}")
+
+    provenance = {
+        "verified": True,
+        "manifest_path": str(manifest_path),
+        "manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        "dataset_path": str(data_path),
+        "dataset_sha256": data_sha256,
+        "source": manifest["source"],
+        "source_hash": manifest["source_hash"],
+        "quality_status": report.status,
+        "rows": int(len(raw)),
+        "start": timestamps.min().isoformat(),
+        "end": timestamps.max().isoformat(),
+        "timeframe": timeframe,
+    }
+    return raw, provenance
+
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--data',required=True);ap.add_argument('--output',required=True);ap.add_argument('--spread-pips',type=float,default=.5);ap.add_argument('--slippage-pips',type=float,default=.2);ap.add_argument('--timeframe',required=True,choices=TIMEFRAMES);a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--data',required=True);ap.add_argument('--output',required=True);ap.add_argument('--spread-pips',type=float,default=.5);ap.add_argument('--slippage-pips',type=float,default=.2);ap.add_argument('--timeframe',required=True,choices=TIMEFRAMES);ap.add_argument('--manifest',default=None);a=ap.parse_args()
     status_path = Path(__file__).resolve().parents[2] / 'research' / 'real_data' / 'HISTDATA_TIMEZONE_CONTRACT_STATUS.json'
     require_approved_source_contract(status_path, source='HistData.com', symbol='EURUSD', timeframe='M1')
-    d=prep(pd.read_csv(a.data));years={y:d[(d.index>=f'{y}-01-01')&(d.index<f'{y+1}-01-01')] for y in (2022,2023,2024,2025)};res=[]
+    data_path = Path(a.data)
+    manifest_path = Path(a.manifest) if a.manifest else data_path.with_suffix('.manifest.json')
+    raw, data_provenance = verify_real_dataset_manifest(data_path, manifest_path, timeframe=a.timeframe)
+    d=prep(raw);years={y:d[(d.index>=f'{y}-01-01')&(d.index<f'{y+1}-01-01')] for y in (2022,2023,2024,2025)};res=[]
     for i,p in enumerate(catalog(),1):
         pre=[{'year':y,'metrics':bt(years[y],p,a.spread_pips,a.slippage_pips)} for y in PRE_OOS_YEARS];bad=gate(pre)
         res.append({'candidate':i,'params':p,'score':0 if bad else sum(x['metrics']['expectancy_R'] for x in pre),'pre_oos':pre,'pre_oos_pass':not bad,'rejection_reasons':bad})
@@ -275,6 +342,6 @@ def main():
         'top_20_diagnostics':res[:TOP_N],
         'all_candidate_diagnostics':res,
         'validated_candidates':val,
-    },'execution_model':{'entry':'next_bar_open','price_basis':'BID','assumed_bid_ask_spread_pips':a.spread_pips,'slippage_pips_per_fill':a.slippage_pips,'round_trip_cost_pips':a.spread_pips+2*a.slippage_pips,'spread_charged_once_per_round_trip':True,'long_entry_quote':'ASK','short_entry_quote':'BID','long_exit_quote':'BID','short_exit_quote':'ASK','short_stop_target_trigger_quote':'ASK','same_bar_resolution':'SL first (conservative)','expiry_bars':MAX_HOLD,'overlap':'one position at a time','adverse_exit_cost_applied':True},'oos_policy':{'loaded':False,'status':'HELD_OUT','start':'2026-01-01'},'real_data_required':True,'synthetic_fallback':False}
+    },'execution_model':{'entry':'next_bar_open','price_basis':'BID','assumed_bid_ask_spread_pips':a.spread_pips,'slippage_pips_per_fill':a.slippage_pips,'round_trip_cost_pips':a.spread_pips+2*a.slippage_pips,'spread_charged_once_per_round_trip':True,'long_entry_quote':'ASK','short_entry_quote':'BID','long_exit_quote':'BID','short_exit_quote':'ASK','short_stop_target_trigger_quote':'ASK','same_bar_resolution':'SL first (conservative)','expiry_bars':MAX_HOLD,'overlap':'one position at a time','adverse_exit_cost_applied':True},'oos_policy':{'loaded':False,'status':'HELD_OUT','start':'2026-01-01'},'real_data_required':True,'real_data_manifest_verified':True,'data_provenance':data_provenance,'synthetic_fallback':False}
     Path(a.output).parent.mkdir(parents=True,exist_ok=True);Path(a.output).write_text(json.dumps(rep,indent=2,default=str),encoding='utf-8');print(json.dumps({'candidate_total':len(res),'pre_oos_qualified':len(final),'validation_qualified':len(q),'research_timeframe':a.timeframe}))
 if __name__=='__main__':main()
