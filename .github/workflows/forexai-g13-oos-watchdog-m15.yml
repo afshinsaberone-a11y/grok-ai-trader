@@ -706,9 +706,18 @@ jobs:
             echo "G13_V31_DISPATCH_MAIN_MOVED CURRENT_MAIN=$main_sha WATCHDOG_SHA=$GITHUB_SHA"
             exit 1
           }
-          gh api --method POST \
+          payload="$(python - <<'PY'
+          import json, os
+          print(json.dumps({
+              "ref": "main",
+              "inputs": {
+                  "expected_main_sha": os.environ["GITHUB_SHA"],
+                  "watchdog_run_id": os.environ["GITHUB_RUN_ID"],
+              },
+          }))
+          PY
+          )"
+          printf '%s' "$payload" | gh api --method POST \
             "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-liquidity-trap-discovery-v31.yml/dispatches" \
-            -f ref=main \
-            -f inputs[expected_main_sha]="$GITHUB_SHA" \
-            -f inputs[watchdog_run_id]="$GITHUB_RUN_ID"
+            --input -
           echo "G13_V31_DISPATCHED=true MAIN_SHA=$GITHUB_SHA WATCHDOG_RUN_ID=$GITHUB_RUN_ID"
