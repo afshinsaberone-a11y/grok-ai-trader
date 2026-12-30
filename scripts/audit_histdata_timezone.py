@@ -81,20 +81,25 @@ def evaluate(hist_rows, duka, start_utc, end_utc, mapping):
         ts = local.replace(tzinfo=zone).astimezone(timezone.utc)
         if start_utc <= ts < end_utc:
             grouped[ts].append(values)
-    common = sorted(set(grouped) & set(duka))
+    overlapping = set(grouped) & set(duka)
+    duplicate_overlap = sorted(ts for ts in overlapping if len(grouped[ts]) != 1)
+    common = sorted(ts for ts in overlapping if len(grouped[ts]) == 1)
     exact = micro = hard = 0
     for ts in common:
+        hv = grouped[ts][0]
         dv = duka[ts]
-        best = min(max(abs(hv[i] - dv[i]) for i in range(4)) for hv in grouped[ts])
-        exact += int(best <= 1e-12)
-        micro += int(best <= MICRO_TOLERANCE)
-        hard += int(best > MICRO_TOLERANCE)
+        error = max(abs(hv[i] - dv[i]) for i in range(4))
+        exact += int(error <= 1e-12)
+        micro += int(error <= MICRO_TOLERANCE)
+        hard += int(error > MICRO_TOLERANCE)
     return {
         "mapping": mapping,
         "hist_rows_in_window": sum(len(v) for v in grouped.values()),
         "hist_unique_timestamps": len(grouped),
         "hist_conflicting_duplicate_timestamps": sum(len(v) > 1 for v in grouped.values()),
         "dukascopy_rows_in_window": len(duka),
+        "overlapping_conflicting_duplicate_timestamp_groups_excluded": len(duplicate_overlap),
+        "overlapping_conflicting_duplicate_timestamp_samples": [ts.isoformat() for ts in duplicate_overlap[:20]],
         "common_timestamps": len(common),
         "exact_ohlc_matches": exact,
         "within_0_5pip_ohlc_matches": micro,
