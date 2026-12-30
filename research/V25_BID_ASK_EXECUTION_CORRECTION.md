@@ -24,7 +24,7 @@ The resulting base round-trip cost is 0.5 + 2 × 0.2 = **0.9 pips**. The executi
 
 ## Current data restriction
 
-HistData's source timestamp contract remains **HOLD** pending resolution of the documented July alignment anomaly and conflicting duplicate source rows. The v25 workflow now checks the source-contract status before downloading any data. While it remains HOLD, the workflow uploads the status evidence and skips market-data ingestion/backtesting. It does not substitute synthetic data or silently change timezone handling.
+HistData's source timestamp contract remains **HOLD** pending resolution of the documented July alignment anomaly and conflicting duplicate source rows. The v25 workflow now checks the source-contract status before downloading any data. While it remains HOLD, the workflow uploads the status evidence and skips market-data ingestion/backtesting. It does not substitute synthetic data or silently change timezone handling. After the source contract is eventually verified, the CLI also requires the adjacent HistData dataset manifest, validates symbol/timeframe/source/UTC/quality metadata, verifies row count and time bounds, reruns the real-data quality validator, and recomputes SHA-256 over the exact CSV bytes. A missing or mismatched manifest blocks the run.
 
 ## What this does not change
 
