@@ -693,3 +693,31 @@ jobs:
           }
           readiness_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$readiness_run_id")"
           printf '%s' "$readiness_json" | TARGET_SHA="$GITHUB_SHA" python -c 'import json,os,sys; p=json.load(sys.stdin); target=os.environ["TARGET_SHA"]; assert p["name"]=="ForexAI G13 Demo Readiness Gate M15",p["name"]; assert p["head_branch"]=="main",p["head_branch"]; assert p["status"]=="completed",p["status"]; assert p["conclusion"]=="success",p["conclusion"]; assert p["head_sha"]==target,(p["head_sha"],target); print("G13_FULL_CHAIN_READINESS_PASS",p["id"],target)'
+
+      - name: Dispatch v31 research after successful official G13 chain
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          main_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          [[ "$main_sha" == "$GITHUB_SHA" ]] || {
+            echo "G13_V31_DISPATCH_MAIN_MOVED CURRENT_MAIN=$main_sha WATCHDOG_SHA=$GITHUB_SHA"
+            exit 1
+          }
+          payload="$(python - <<'PY'
+          import json, os
+          print(json.dumps({
+              "ref": "main",
+              "inputs": {
+                  "expected_main_sha": os.environ["GITHUB_SHA"],
+                  "watchdog_run_id": os.environ["GITHUB_RUN_ID"],
+              },
+          }))
+          PY
+          )"
+          printf '%s' "$payload" | gh api --method POST \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-liquidity-trap-discovery-v31.yml/dispatches" \
+            --input -
+          echo "G13_V31_DISPATCHED=true MAIN_SHA=$GITHUB_SHA WATCHDOG_RUN_ID=$GITHUB_RUN_ID"
