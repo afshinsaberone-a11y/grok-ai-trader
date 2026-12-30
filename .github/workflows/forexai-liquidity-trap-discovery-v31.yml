@@ -50,7 +50,6 @@ jobs:
       - name: Find or dispatch exact-SHA official G13 Watchdog
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
           set -euo pipefail
@@ -69,15 +68,11 @@ jobs:
               ;;
             SUCCESS\|*)
               echo "LIQUIDITY_TRAP_V31_G13_ALREADY_SUCCEEDED $state SHA=$expected"
-              if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then exit 0; fi
-              echo "LIQUIDITY_TRAP_V31_MANUAL_REQUEST_WILL_REFRESH_G13"
+              exit 0
               ;;
             FAILED\|*)
-              if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
-                echo "LIQUIDITY_TRAP_V31_G13_PREVIOUS_FAILURE $state SHA=$expected; manual dispatch is required for a deliberate retry."
-                exit 1
-              fi
-              echo "LIQUIDITY_TRAP_V31_MANUAL_RETRY_AFTER_FAILURE $state SHA=$expected"
+              echo "LIQUIDITY_TRAP_V31_G13_PREVIOUS_FAILURE $state SHA=$expected; G13 must be deliberately rerun."
+              exit 1
               ;;
             NOT_STARTED\|*)
               # Allow the normal main-push trigger a short time to register.
