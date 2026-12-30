@@ -29,6 +29,14 @@ def _daily_bars(*, touch_both_on_final_bar: bool = False) -> pd.DataFrame:
     return data
 
 
+def _short_daily_bars() -> pd.DataFrame:
+    data = _daily_bars()
+    data["RSI"] = 80.0
+    data["EMA20"] = 0.999
+    data["EMA50"] = 0.998
+    return data
+
+
 PARAMS = {
     "lookback": 12,
     "adx_threshold": 18,
@@ -40,25 +48,53 @@ PARAMS = {
 }
 
 
-def test_open_trade_is_realized_at_daily_boundary_and_counts_match() -> None:
+def test_long_round_trip_charges_one_spread_and_two_slippage_fills() -> None:
     result = bt(_daily_bars(), PARAMS)
 
     assert result["entries"] == 1
     assert result["exits"] == 1
     assert result["trades"] == 1
     assert result["entries_equal_exits"] is True
-    # At day close: raw close=1.0, then one adverse exit cost of 0.7 pip.
-    assert result["total_R"] == -0.14
+    assert result["assumed_bid_ask_spread_pips"] == 0.5
+    assert result["slippage_pips_per_fill"] == 0.2
+    assert result["round_trip_cost_pips"] == 0.9
+    # Long entry is Ask (+0.5 spread +0.2 slippage); exit is Bid (-0.2 slippage).
+    assert result["total_R"] == -0.09
 
 
-def test_final_bar_both_sl_and_tp_touched_resolves_sl_first() -> None:
+def test_short_round_trip_charges_one_spread_and_two_slippage_fills() -> None:
+    result = bt(_short_daily_bars(), PARAMS)
+
+    assert result["entries"] == 1
+    assert result["exits"] == 1
+    assert result["entries_equal_exits"] is True
+    assert result["round_trip_cost_pips"] == 0.9
+    # Short entry is Bid (-0.2 slippage); exit is Ask (+0.5 spread +0.2 slippage).
+    assert result["total_R"] == -0.09
+
+
+def test_final_bar_both_long_sl_and_tp_touched_resolves_sl_first() -> None:
     result = bt(_daily_bars(touch_both_on_final_bar=True), PARAMS)
 
     assert result["entries"] == 1
     assert result["exits"] == 1
     assert result["entries_equal_exits"] is True
-    # Long stop is 0.99907; exit cost moves the stop fill to 0.99900.
-    assert result["total_R"] == -1.07
+    # Long stop is 0.99907; adverse Bid exit slippage moves the fill to 0.99905.
+    assert result["total_R"] == -1.02
+
+
+def test_short_stop_is_triggered_on_synthetic_ask_not_bid() -> None:
+    data = _short_daily_bars()
+    # Ask high = 1.00094 + 0.00005 = 1.00099, just beyond the 1.00098 stop.
+    # Bid high alone remains below the stop, so a Bid-only trigger would miss it.
+    data.iloc[61, data.columns.get_loc("High")] = 1.00094
+
+    result = bt(data, PARAMS)
+
+    assert result["entries"] == 1
+    assert result["exits"] == 1
+    assert result["entries_equal_exits"] is True
+    assert result["total_R"] == -1.02
 
 
 def test_stop_loss_is_checked_even_when_current_bar_indicator_is_missing() -> None:
@@ -72,5 +108,4 @@ def test_stop_loss_is_checked_even_when_current_bar_indicator_is_missing() -> No
     assert result["entries"] == 1
     assert result["exits"] == 1
     assert result["entries_equal_exits"] is True
-    # The SL touched on the NaN-ADX bar; the exit path must not skip that bar.
-    assert result["total_R"] == -1.07
+    assert result["total_R"] == -1.02
