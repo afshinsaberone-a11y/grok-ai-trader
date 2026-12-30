@@ -172,5 +172,6 @@ def test_discover_distinguishes_pre_oos_shortlisting_from_final_selection(monkey
     assert result["final_champion_selected"] is False
     assert result["promotion_performed"] is False
     assert result["selection_performed"] is False
-    assert result["pre_oos_qualified_count"] == 50
+    assert result["pre_oos_qualified_count"] == 384
+    assert result["pre_oos_shortlist_count"] == 50
     assert result["validation_qualified_count"] == 50
