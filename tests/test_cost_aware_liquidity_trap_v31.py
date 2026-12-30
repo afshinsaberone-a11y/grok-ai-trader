@@ -204,3 +204,45 @@ def test_short_stop_triggers_on_ask_even_when_bid_high_stays_below_stop():
     assert result["round_trip_cost_pips"]==pytest.approx(0.9)
 
 
+
+
+@pytest.mark.parametrize(("confirm_offset", "expected"), [(6, 1), (7, 0)])
+def test_sweep_mss_confirmation_is_limited_to_six_following_closed_bars(confirm_offset, expected):
+    d=_with_atr(_bars())
+    upper=np.full(len(d),1.1010); lower=np.full(len(d),1.0990)
+    # Arm a lower-side sweep at bar 50.
+    d.iloc[50,d.columns.get_loc("Open")]=1.0993
+    d.iloc[50,d.columns.get_loc("High")]=1.0997
+    d.iloc[50,d.columns.get_loc("Low")]=1.0980
+    d.iloc[50,d.columns.get_loc("Close")]=1.0995
+    # The reversal structure break is deliberately delayed to the test boundary.
+    d.iloc[50+confirm_offset,d.columns.get_loc("Open")]=1.1005
+    d.iloc[50+confirm_offset,d.columns.get_loc("High")]=1.1017
+    d.iloc[50+confirm_offset,d.columns.get_loc("Low")]=1.1004
+    d.iloc[50+confirm_offset,d.columns.get_loc("Close")]=1.1015
+    events=build_events(d,upper,lower,"sweep_mss",0.05)
+    assert events["signal"][50+confirm_offset] == expected
+
+
+@pytest.mark.parametrize(("confirm_offset", "expected"), [(6, -1), (7, 0)])
+def test_failed_breakout_confirmation_is_limited_to_six_following_closed_bars(confirm_offset, expected):
+    d=_with_atr(_bars())
+    upper=np.full(len(d),1.1010); lower=np.full(len(d),1.0990)
+    # Arm an upside breakout that may later fail.
+    d.iloc[50,d.columns.get_loc("Open")]=1.1011
+    d.iloc[50,d.columns.get_loc("High")]=1.1022
+    d.iloc[50,d.columns.get_loc("Low")]=1.1010
+    d.iloc[50,d.columns.get_loc("Close")]=1.1015
+    # Keep price outside the original level until the boundary bar.
+    for i in range(51, 50+confirm_offset):
+        d.iloc[i,d.columns.get_loc("Open")]=1.1011
+        d.iloc[i,d.columns.get_loc("High")]=1.1014
+        d.iloc[i,d.columns.get_loc("Low")]=1.1010
+        d.iloc[i,d.columns.get_loc("Close")]=1.1012
+    i=50+confirm_offset
+    d.iloc[i,d.columns.get_loc("Open")]=1.1010
+    d.iloc[i,d.columns.get_loc("High")]=1.1012
+    d.iloc[i,d.columns.get_loc("Low")]=1.1000
+    d.iloc[i,d.columns.get_loc("Close")]=1.1005
+    events=build_events(d,upper,lower,"failed_breakout",0.05)
+    assert events["signal"][i] == expected
