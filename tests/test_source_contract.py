@@ -92,3 +92,29 @@ def test_histdata_contract_rejects_uncovered_scope(tmp_path: Path):
         require_approved_source_contract(
             path, source="HistData.com", symbol="XAUUSD", timeframe="M5"
         )
+
+
+
+def test_v31_engine_blocks_before_dataset_read_when_source_contract_is_held(tmp_path: Path):
+    from research.optimization.cost_aware_liquidity_trap_v31 import main as v31_main
+
+    status = _write_status(
+        tmp_path / "status.json",
+        {
+            "status": "HOLD",
+            "approved_for_research": False,
+            "symbols": ["EURUSD"],
+            "source_timeframes": ["M1"],
+            "derived_timeframes": ["M5"],
+            "reason": "unresolved seasonal timestamp contract",
+        },
+    )
+    with pytest.raises(RuntimeError, match="REAL_DATA_SOURCE_CONTRACT_HOLD"):
+        v31_main(
+            [
+                "--data", str(tmp_path / "does-not-exist.csv"),
+                "--data-manifest", str(tmp_path / "does-not-exist.manifest.json"),
+                "--output", str(tmp_path / "should-not-exist.json"),
+                "--source-contract-status", str(status),
+            ]
+        )
