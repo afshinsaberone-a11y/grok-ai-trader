@@ -30,10 +30,10 @@ def test_six_windows_are_inside_compact_reference_spans() -> None:
     for year in (2022, 2023, 2024, 2025):
         spans = reference_spans(year)
         windows = comparison_windows(year)
-        assert len(windows) == 6
+        assert len(windows) == 7
         assert {str(w["window"]) for w in windows} == {
             "winter_january", "spring_pre_dst", "spring_post_dst",
-            "summer_july", "autumn_pre_dst_end", "autumn_post_dst_end",
+            "summer_early_july", "summer_mid_july", "autumn_pre_dst_end", "autumn_post_dst_end",
         }
         for window in windows:
             start = window["start_utc"]
