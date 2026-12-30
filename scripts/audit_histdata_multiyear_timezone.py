@@ -50,7 +50,7 @@ def _utc_midnight(day: date) -> datetime:
 
 
 def reference_spans(year: int) -> dict[str, tuple[date, date]]:
-    """Compact Dukascopy download spans that cover all six comparison windows."""
+    """Compact Dukascopy download spans that cover all eleven comparison windows."""
     dst_start, dst_end = dst_boundaries(year)
     return {
         "winter": (date(year, 1, 12), date(year, 1, 15)),
