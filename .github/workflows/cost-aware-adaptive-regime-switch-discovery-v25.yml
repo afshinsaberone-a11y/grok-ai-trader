@@ -29,7 +29,7 @@ jobs:
         id: contract
         run: |
           set +e
-          python -m research.real_data.source_contract \
+          python research/real_data/source_contract.py \
             --status-file research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json \
             --source HistData.com --symbol EURUSD --timeframe M1
           rc=$?
