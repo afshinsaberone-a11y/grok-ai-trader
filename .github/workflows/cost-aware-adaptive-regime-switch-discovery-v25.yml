@@ -15,7 +15,50 @@ permissions:
 env:
   REQUESTED_TIMEFRAME: ${{ inputs.timeframe || 'M5' }}
 jobs:
+  source-contract:
+    name: Verify HistData source contract before any v25 market-data download
+    runs-on: ubuntu-latest
+    outputs:
+      approved: ${{ steps.contract.outputs.approved }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Enforce explicit HistData source-contract approval
+        id: contract
+        run: |
+          set +e
+          python -m research.real_data.source_contract \
+            --status-file research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json \
+            --source HistData.com --symbol EURUSD --timeframe M1
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+            echo "HistData source contract: VERIFIED" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "# v25 data status: HOLD"
+              echo
+              echo "HistData source-contract verification did not pass. No market data was downloaded and no candidate backtest was run."
+              echo
+              echo "The source status file remains the authoritative reason/evidence record."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=HistData source contract HOLD::v25 discovery skipped; no synthetic or unverified market data will be used."
+          fi
+      - name: Upload source-contract HOLD evidence
+        if: steps.contract.outputs.approved != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: v25-histdata-source-contract-hold
+          path: research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json
+          if-no-files-found: error
+
   discovery:
+    needs: source-contract
+    if: needs.source-contract.outputs.approved == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -37,7 +80,10 @@ jobs:
           set -euo pipefail
           DATA="$(find data/real/normalized -type f -name "EURUSD_${REQUESTED_TIMEFRAME}_20220101_20251231.csv" | sort | head -n1)"
           test -n "$DATA" && test -f "$DATA"
+          MANIFEST="${DATA%.csv}.manifest.json"
+          test -f "$MANIFEST"
           echo "DATA=$DATA" >> "$GITHUB_ENV"
+          echo "MANIFEST=$MANIFEST" >> "$GITHUB_ENV"
       - name: Validate dataset
         run: |
           DATASET="$DATA" python - <<'PY'
@@ -57,14 +103,14 @@ jobs:
           print('CATALOG_OK',len(c))
           PY
       - name: Run v25
-        run: python -m research.optimization.cost_aware_adaptive_regime_switch_v25 --data "$DATA" --timeframe "$REQUESTED_TIMEFRAME" --output artifacts/adaptive-regime-switch-v25.json
+        run: python -m research.optimization.cost_aware_adaptive_regime_switch_v25 --data "$DATA" --manifest "$MANIFEST" --timeframe "$REQUESTED_TIMEFRAME" --output artifacts/adaptive-regime-switch-v25.json
       - name: Fail-closed controls
         run: |
           python - <<'PY'
           import json,os
           d=json.load(open('artifacts/adaptive-regime-switch-v25.json')); r=d['result']; e=d['execution_model']
           requested=os.environ['REQUESTED_TIMEFRAME']
-          assert d['real_data_required'] is True and d['synthetic_fallback'] is False
+          assert d['real_data_required'] is True and d['real_data_manifest_verified'] is True and d['data_provenance']['verified'] is True and d['synthetic_fallback'] is False
           assert d['research_timeframe']==requested
           assert d['oos_policy']['loaded'] is False and d['oos_policy']['status']=='HELD_OUT'
           assert r['candidate_total']==432 and r['champion'] is None
@@ -72,7 +118,7 @@ jobs:
           assert isinstance(r['validation_qualified_count'], int) and r['validation_qualified_count'] >= 0
           assert r['validation_qualified_count'] <= r['pre_oos_qualified_count']
           assert r['validation_qualified_count'] == len([x for x in r['validated_candidates'] if x.get('validation_pass') is True])
-          assert e['entry']=='next_bar_open' and e['round_trip_cost_pips']==1.4 and e['same_bar_resolution']=='SL first (conservative)' and e['expiry_bars']==30 and e['overlap']=='one position at a time' and e['adverse_exit_cost_applied'] is True
+          assert e['entry']=='next_bar_open' and e['price_basis']=='BID' and e['round_trip_cost_pips']==0.9 and e['spread_charged_once_per_round_trip'] is True and e['slippage_pips_per_fill']==0.2 and e['short_stop_target_trigger_quote']=='ASK' and e['same_bar_resolution']=='SL first (conservative)' and e['expiry_bars']==30 and e['overlap']=='one position at a time' and e['adverse_exit_cost_applied'] is True
           print('V25_FAIL_CLOSED_OK',requested,r['pre_oos_qualified_count'],r['validation_qualified_count'])
           PY
       - name: Run v25 gate diagnostics
