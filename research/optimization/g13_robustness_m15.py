@@ -17,6 +17,8 @@ import pandas as pd
 
 from research.optimization.execution_contract_v1 import validate_ohlc
 from research.optimization.rsi_divergence_discovery_g13 import prep, trade_returns
+from research.real_data.g13_artifact_lineage import verify_artifact_zip, verify_validation_handoff
+from research.real_data.g13_dukascopy_bundle import verify_m15_manifest
 
 OOS_START = pd.Timestamp("2026-01-01", tz="UTC")
 YEARS = (2022, 2023, 2024, 2025)
@@ -136,7 +138,34 @@ def _make_returns_cache(years_data: dict[int, pd.DataFrame]):
 
     return cached_returns, cache
 
-def run(data_path: str, handoff_path: str, output_path: str) -> dict[str, Any]:
+def run(
+    data_path: str,
+    handoff_path: str,
+    output_path: str,
+    *,
+    data_manifest_path: str | None = None,
+    validation_path: str | None = None,
+    validation_zip_path: str | None = None,
+    source_validation_run_id: int | None = None,
+    source_validation_artifact_id: int | None = None,
+    source_validation_artifact_digest: str | None = None,
+) -> dict[str, Any]:
+    data_provenance = None
+    validation_lineage = None
+    if data_manifest_path:
+        data_provenance = verify_m15_manifest(data_path, data_manifest_path, require_pre_oos=True)
+        if not validation_path or not source_validation_run_id:
+            raise RuntimeError("G13_ROBUSTNESS_VALIDATION_LINEAGE_REQUIRED")
+        validation_lineage = verify_validation_handoff(
+            validation_path, handoff_path, expected_run_id=source_validation_run_id
+        )
+        if validation_lineage["data_provenance"] != data_provenance:
+            raise RuntimeError("G13_ROBUSTNESS_VALIDATION_DATA_PROVENANCE_MISMATCH")
+        if source_validation_artifact_id is not None or source_validation_artifact_digest is not None or validation_zip_path:
+            if not source_validation_artifact_id or not source_validation_artifact_digest or not validation_zip_path:
+                raise RuntimeError("G13_ROBUSTNESS_ARTIFACT_LINEAGE_INCOMPLETE")
+            verify_artifact_zip(validation_zip_path, source_validation_artifact_digest)
+
     d = prep(pd.read_csv(data_path))
     validate_ohlc(d)
     if d.index.max() >= OOS_START:
@@ -209,6 +238,10 @@ def run(data_path: str, handoff_path: str, output_path: str) -> dict[str, Any]:
         "robustness_pass_count": robust_pass_count,
         "selection_performed": False,
         "optimization_enabled": False,
+        "data_provenance": data_provenance,
+        "source_validation_run_id": source_validation_run_id,
+        "source_validation_artifact_id": source_validation_artifact_id,
+        "source_validation_artifact_digest": source_validation_artifact_digest,
         "execution_model": {
             "entry": "next_bar_open",
             "cost_pips_per_side": 0.7,
@@ -246,8 +279,24 @@ def main() -> int:
     ap.add_argument("--data", required=True)
     ap.add_argument("--handoff", required=True)
     ap.add_argument("--output", required=True)
+    ap.add_argument("--data-manifest")
+    ap.add_argument("--validation")
+    ap.add_argument("--validation-zip")
+    ap.add_argument("--source-validation-run-id", type=int)
+    ap.add_argument("--source-validation-artifact-id", type=int)
+    ap.add_argument("--source-validation-artifact-digest")
     a = ap.parse_args()
-    run(a.data, a.handoff, a.output)
+    run(
+        a.data,
+        a.handoff,
+        a.output,
+        data_manifest_path=a.data_manifest,
+        validation_path=a.validation,
+        validation_zip_path=a.validation_zip,
+        source_validation_run_id=a.source_validation_run_id,
+        source_validation_artifact_id=a.source_validation_artifact_id,
+        source_validation_artifact_digest=a.source_validation_artifact_digest,
+    )
     return 0
 
 
