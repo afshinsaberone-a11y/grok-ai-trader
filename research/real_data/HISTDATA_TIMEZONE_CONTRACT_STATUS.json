@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-30T04:24:00Z",
+  "updated_at_utc": "2026-12-30T08:54:00Z",
   "contracts": {
     "HistData.com": {
       "status": "HOLD",
@@ -15,7 +15,7 @@
         "M5"
       ],
       "effective_timestamp_timezone": null,
-      "reason": "Six-window real-data cross-feed audit shows fixed EST aligns with Dukascopy in January, both pre- and post-spring-DST March windows, pre-autumn-DST October and post-DST-end November. The July 1-4 window is an isolated anomaly: fixed EST yields only 69/3820 matches within 0.5 pip while America/New_York yields 3880/3880. This is not a consistent New York DST policy. Monthly archives also contain conflicting duplicate timestamp groups in July (4 groups/8 rows), October (2/4) and November (2/4). Source timestamp semantics and duplicate provenance are unresolved.",
+      "reason": "The six-window 2026 cross-feed audit found fixed EST aligning in January, both pre/post-spring-DST March windows, pre-autumn-DST October and post-DST-end November, but not in July 1-4 (fixed EST 69/3820 within 0.5 pip versus America/New_York 3880/3880). A same-timestamp 2026 duplicate-variant audit found America/New_York 12/16 variants within 0.5 pip (4 exact) versus fixed EST 2/16 (1 exact), but some variants match neither mapping. A multi-year 2022-2025 audit across 28 real-data windows found a recurring contradiction: America/New_York matched all comparable rows in early/mid-July windows (11,096/11,096 and 10,290/10,290), while fixed EST matched 17,056/17,056 in pre-autumn-DST windows and 15,939/15,939 in post-spring-DST windows; New York matched only 384/17,236 and 312/15,939 respectively. Both mappings match the same UTC offset after DST ends and before spring DST starts. Several sampled windows have incomplete Dukascopy overlap, and the pooled ratios differ with coverage; the per-window seasonal contradictions are the key finding, not the overall weighted score. Annual archives also contain identical duplicate timestamp rows in 2022/2023/2025 (60 groups per year, no OHLC conflicts) and no duplicates in 2024; 2026 monthly archives separately include conflicting variants. This does not support one deterministic timestamp conversion across all months/years. Source semantics, archive processing differences and duplicate provenance remain unresolved.",
       "verification_evidence": [
         {
           "workflow_run_id": 52677302230,
@@ -31,13 +31,24 @@
           "workflow_run_id": 52678200895,
           "artifact_id": 18211221073,
           "description": "Six-window winter/spring/summer/autumn cross-feed audit with monthly archive SHA-256 and duplicate-group summaries; conclusion remains HOLD."
+        },
+        {
+          "workflow_run_id": 52715015894,
+          "artifact_id": 18226195972,
+          "description": "Real HistData annual archives and independent UTC Dukascopy EURUSD M1 references; 2022-2025, 28 seasonal windows, both fixed EST and America/New_York mapping comparisons; per-window coverage and duplicate exclusions retained. Diagnostic result remains HOLD."
+        },
+        {
+          "workflow_run_id": 52714178374,
+          "artifact_id": 18224593407,
+          "description": "Same-timestamp comparison of all 16 conflicting 2026 HistData variants against real UTC Dukascopy M1 rows; variants preserved, no arbitrary selection. Diagnostic result remains HOLD."
         }
       ],
       "resolution_requirements": [
-        "Obtain authoritative source clarification or independent source evidence explaining why the July 2026 archive aligns one hour differently while adjacent spring and autumn windows align with fixed EST.",
-        "Explain and preserve source-level duplicate/conflicting timestamp rows in the July, October and November 2026 monthly archives; never select one variant arbitrarily.",
-        "Define an explicit deterministic timestamp conversion policy supported by all sampled months and windows.",
-        "Expand cross-feed tests to additional months and to windows around the actual spring and autumn DST transition dates.",
+        "Obtain authoritative source clarification or independent source evidence explaining the recurring 2022-2025 contradiction: July rows align with America/New_York while post-spring-DST and pre-autumn-DST rows align with fixed EST, despite a single documented timestamp policy being expected.",
+        "Explain and preserve source-level conflicting duplicate timestamp rows in July, October and November 2026 monthly archives; never select one variant arbitrarily.",
+        "Assess the incomplete reference coverage in several seasonal windows and repeat those comparisons using only independently confirmed complete UTC windows.",
+        "Determine whether HistData archive generation, historical revisions, session boundaries or timestamp transformations differ by year/month; do not infer a production policy from correlation alone.",
+        "Define an explicit deterministic timestamp conversion policy supported by all sampled months, years and windows around the actual spring and autumn DST transition dates.",
         "Only then set status to VERIFIED, approved_for_research to true, effective_timestamp_timezone and verification_evidence."
       ]
     }
