@@ -34,6 +34,24 @@ def test_histdata_contract_hold_blocks_research(tmp_path: Path):
         )
 
 
+def test_histdata_hold_takes_precedence_over_uncovered_timeframe(tmp_path: Path):
+    path = _write_status(
+        tmp_path / "status.json",
+        {
+            "status": "HOLD",
+            "approved_for_research": False,
+            "symbols": ["EURUSD"],
+            "source_timeframes": ["M1"],
+            "derived_timeframes": ["M5"],
+            "reason": "unresolved seasonal timestamp behavior",
+        },
+    )
+    with pytest.raises(RuntimeError, match="REAL_DATA_SOURCE_CONTRACT_HOLD"):
+        require_approved_source_contract(
+            path, source="HistData.com", symbol="EURUSD", timeframe="M15"
+        )
+
+
 def test_histdata_contract_requires_verification_evidence(tmp_path: Path):
     path = _write_status(
         tmp_path / "status.json",
