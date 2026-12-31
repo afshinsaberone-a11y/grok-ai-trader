@@ -29,15 +29,18 @@ def require_approved_source_contract(
     if not isinstance(contract, dict):
         raise RuntimeError(f"REAL_DATA_SOURCE_CONTRACT_NOT_REGISTERED:{source}")
 
+    # A source-level HOLD takes precedence over per-symbol/timeframe scope checks.
+    # This ensures every consumer fails closed consistently, including derived
+    # timeframes that are not yet listed as approved in the contract registry.
+    if contract.get("status") != "VERIFIED" or contract.get("approved_for_research") is not True:
+        reason = str(contract.get("reason", "source contract has not been verified"))
+        raise RuntimeError(f"REAL_DATA_SOURCE_CONTRACT_HOLD:{source}:{reason}")
+
     if symbol not in contract.get("symbols", []):
         raise RuntimeError(f"REAL_DATA_SOURCE_CONTRACT_SYMBOL_NOT_COVERED:{source}:{symbol}")
     supported_timeframes = set(contract.get("source_timeframes", [])) | set(contract.get("derived_timeframes", []))
     if timeframe not in supported_timeframes:
         raise RuntimeError(f"REAL_DATA_SOURCE_CONTRACT_TIMEFRAME_NOT_COVERED:{source}:{timeframe}")
-
-    if contract.get("status") != "VERIFIED" or contract.get("approved_for_research") is not True:
-        reason = str(contract.get("reason", "source contract has not been verified"))
-        raise RuntimeError(f"REAL_DATA_SOURCE_CONTRACT_HOLD:{source}:{reason}")
 
     if not contract.get("effective_timestamp_timezone"):
         raise RuntimeError(f"REAL_DATA_SOURCE_CONTRACT_TIMEZONE_UNSPECIFIED:{source}")
