@@ -113,6 +113,24 @@ def test_histdata_contract_rejects_uncovered_scope(tmp_path: Path):
 
 
 
+@pytest.mark.parametrize(
+    "workflow_name",
+    [
+        "forexai-g13-validation-m15.yml",
+        "forexai-g13-robustness-m15.yml",
+    ],
+)
+def test_g13_histdata_workflows_gate_source_contract_before_download(workflow_name: str):
+    workflow = Path(".github/workflows") / workflow_name
+    content = workflow.read_text(encoding="utf-8")
+    gate = "Enforce HistData source contract approval before G13 data ingestion"
+    download = "Download REAL EURUSD M15"
+    assert gate in content
+    assert content.index(gate) < content.index(download)
+    assert "--status-file research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json" in content
+    assert "--source HistData.com --symbol EURUSD --timeframe M15" in content
+
+
 def test_v31_engine_blocks_before_dataset_read_when_source_contract_is_held(tmp_path: Path):
     from research.optimization.cost_aware_liquidity_trap_v31 import main as v31_main
 
