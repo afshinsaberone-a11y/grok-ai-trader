@@ -27,26 +27,35 @@ jobs:
           python-version: '3.12'
       - name: Enforce explicit HistData source-contract approval
         id: contract
+        shell: bash
         run: |
+          set -euo pipefail
+          output_file="$RUNNER_TEMP/histdata-source-contract.log"
           set +e
           python research/real_data/source_contract.py \
             --status-file research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json \
-            --source HistData.com --symbol EURUSD --timeframe M1
+            --source HistData.com --symbol EURUSD --timeframe M1 >"$output_file" 2>&1
           rc=$?
           set -e
           if [ "$rc" -eq 0 ]; then
+            cat "$output_file"
             echo "approved=true" >> "$GITHUB_OUTPUT"
             echo "HistData source contract: VERIFIED" >> "$GITHUB_STEP_SUMMARY"
-          else
+          elif grep -q "REAL_DATA_SOURCE_CONTRACT_HOLD:" "$output_file"; then
+            cat "$output_file"
             echo "approved=false" >> "$GITHUB_OUTPUT"
             {
               echo "# v25 data status: HOLD"
               echo
-              echo "HistData source-contract verification did not pass. No market data was downloaded and no candidate backtest was run."
+              echo "The explicit HistData source contract is HOLD. No market data was downloaded and no candidate backtest was run."
               echo
               echo "The source status file remains the authoritative reason/evidence record."
             } >> "$GITHUB_STEP_SUMMARY"
             echo "::warning title=HistData source contract HOLD::v25 discovery skipped; no synthetic or unverified market data will be used."
+          else
+            cat "$output_file"
+            echo "V25_SOURCE_CONTRACT_CHECK_OPERATIONAL_FAILURE=true"
+            exit "$rc"
           fi
       - name: Upload source-contract HOLD evidence
         if: steps.contract.outputs.approved != 'true'
