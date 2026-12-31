@@ -29,9 +29,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: data/real/raw/EURUSD/m1
-          key: g13-dukascopy-m1-${{ github.run_id }}
+          key: dukascopy-eurusd-m1-v1-${{ github.run_id }}
           restore-keys: |
-            g13-dukascopy-m1-
+            dukascopy-eurusd-m1-v1-
       - name: Download and validate real Dukascopy EURUSD M1, 2022-2025 only
         run: |
           set -euo pipefail
@@ -120,11 +120,11 @@ jobs:
           print("G13_DUKASCOPY_DIAGNOSTIC_ONLY",payload)
           PY
       - name: Save Dukascopy raw M1 cache for later exact source run
-        if: always()
+        if: always() && steps.dukascopy_cache_restore.outcome == 'success' && hashFiles('data/real/raw/EURUSD/m1/**') != ''
         uses: actions/cache/save@v4
         with:
           path: data/real/raw/EURUSD/m1
-          key: g13-dukascopy-m1-${{ github.run_id }}
+          key: dukascopy-eurusd-m1-v1-${{ github.run_id }}
       - name: Upload complete Dukascopy pre-OOS diagnostic evidence
         uses: actions/upload-artifact@v4
         with:
