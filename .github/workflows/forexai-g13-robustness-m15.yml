@@ -40,6 +40,11 @@ jobs:
             research/optimization/rsi_divergence_discovery_g13.py \
             research/optimization/execution_contract_v1.py \
             research/optimization/cost_aware_gate_v14.py
+      - name: Enforce HistData source contract approval before G13 data ingestion
+        run: |
+          python -m research.real_data.source_contract \
+            --status-file research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json \
+            --source HistData.com --symbol EURUSD --timeframe M15
       - name: Download REAL EURUSD M15
         run: |
           python -m research.real_data.histdata_ingest \
