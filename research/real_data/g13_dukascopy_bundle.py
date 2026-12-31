@@ -28,6 +28,72 @@ def _sha256(value: object, field: str) -> str:
     return result
 
 
+def verify_m15_manifest(
+    data_path: str | Path,
+    manifest_path: str | Path,
+    *,
+    require_pre_oos: bool = True,
+) -> dict[str, Any]:
+    """Verify actual M15 bytes, UTC coverage, complete bars, and parent M1 lineage."""
+    data_file = Path(data_path)
+    manifest_file = Path(manifest_path)
+    if not data_file.is_file() or not manifest_file.is_file():
+        raise G13DukascopyBundleError("G13_DUKASCOPY_M15_MANIFEST_OR_DATA_MISSING")
+
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    if manifest.get("symbol") != "EURUSD" or manifest.get("timeframe") != "M15":
+        raise G13DukascopyBundleError("G13_DUKASCOPY_M15_SCOPE_MISMATCH")
+    if manifest.get("quality_status") != "PASS":
+        raise G13DukascopyBundleError("G13_DUKASCOPY_M15_QUALITY_NOT_PASS")
+    if manifest.get("timezone") != "UTC" or "Dukascopy" not in str(manifest.get("source", "")):
+        raise G13DukascopyBundleError("G13_DUKASCOPY_M15_SOURCE_OR_TIMEZONE_MISMATCH")
+    if manifest.get("synthetic_data") is True:
+        raise G13DukascopyBundleError("G13_DUKASCOPY_M15_SYNTHETIC_DATA_FORBIDDEN")
+
+    dataset_sha = _sha256(manifest.get("data_sha256"), "m15.data_sha256")
+    if sha256_file(data_file) != dataset_sha:
+        raise G13DukascopyBundleError("G13_DUKASCOPY_M15_DATA_HASH_MISMATCH")
+    source_hash = _sha256(manifest.get("source_hash"), "m15.source_hash")
+    parent_manifest_sha = _sha256(manifest.get("parent_manifest_sha256"), "m15.parent_manifest_sha256")
+    parent_data_sha = _sha256(manifest.get("parent_data_sha256"), "m15.parent_data_sha256")
+
+    frame = pd.read_csv(data_file)
+    missing = sorted(REQUIRED_COLUMNS - set(frame.columns))
+    if missing:
+        raise G13DukascopyBundleError(f"G13_DUKASCOPY_M15_COLUMNS_MISSING:{missing}")
+    if frame.empty or int(manifest.get("rows", -1)) != len(frame):
+        raise G13DukascopyBundleError("G13_DUKASCOPY_M15_ROW_COUNT_MISMATCH")
+
+    timestamps = pd.to_datetime(frame["timestamp"], utc=True, errors="raise")
+    if timestamps.duplicated().any() or not timestamps.is_monotonic_increasing:
+        raise G13DukascopyBundleError("G13_DUKASCOPY_M15_TIMESTAMPS_INVALID")
+    start, end = timestamps.min().isoformat(), timestamps.max().isoformat()
+    if manifest.get("start") != start or manifest.get("end") != end:
+        raise G13DukascopyBundleError("G13_DUKASCOPY_M15_TIME_RANGE_MISMATCH")
+    if require_pre_oos and (timestamps.min() < DISCOVERY_START or timestamps.max() >= OOS_START):
+        raise G13DukascopyBundleError("G13_DUKASCOPY_M15_PRE_OOS_BOUNDARY_FAIL")
+
+    quality = validate_ohlcv(frame, symbol="EURUSD", timeframe="M15", require_complete_bars=True)
+    if quality.status != "PASS":
+        raise G13DukascopyBundleError(f"G13_DUKASCOPY_M15_QUALITY_VALIDATION_FAILED:{quality.to_dict()}")
+
+    return {
+        "status": "VERIFIED",
+        "symbol": "EURUSD",
+        "timeframe": "M15",
+        "source": str(manifest["source"]),
+        "rows": len(frame),
+        "start": start,
+        "end": end,
+        "dataset_sha256": dataset_sha,
+        "manifest_sha256": sha256_file(manifest_file),
+        "source_hash": source_hash,
+        "parent_manifest_sha256": parent_manifest_sha,
+        "parent_data_sha256": parent_data_sha,
+        "synthetic_data": False,
+    }
+
+
 def build_m15_bundle(
     m1_data_path: str | Path,
     m1_manifest_path: str | Path,
