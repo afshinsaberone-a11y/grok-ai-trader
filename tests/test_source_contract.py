@@ -131,6 +131,16 @@ def test_g13_histdata_workflows_gate_source_contract_before_download(workflow_na
     assert "--source HistData.com --symbol EURUSD --timeframe M15" in content
 
 
+def test_v25_source_gate_is_stdlib_only_and_distinguishes_hold_from_operational_failure():
+    workflow = Path(".github/workflows/cost-aware-adaptive-regime-switch-discovery-v25.yml")
+    content = workflow.read_text(encoding="utf-8")
+    assert "python research/real_data/source_contract.py" in content
+    assert "python -m research.real_data.source_contract" not in content
+    assert 'grep -q "REAL_DATA_SOURCE_CONTRACT_HOLD:" "$output_file"' in content
+    assert 'exit "$rc"' in content
+    assert "No market data was downloaded and no candidate backtest was run." in content
+
+
 def test_v31_engine_blocks_before_dataset_read_when_source_contract_is_held(tmp_path: Path):
     from research.optimization.cost_aware_liquidity_trap_v31 import main as v31_main
 
