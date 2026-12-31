@@ -18,6 +18,7 @@ from pathlib import Path
 import pandas as pd
 
 from research.optimization.cost_aware_gate_v14 import validation_gate
+from research.real_data.g13_dukascopy_bundle import verify_m15_manifest
 from research.optimization.rsi_divergence_discovery_g13 import CATALOG, PRE_OOS_YEARS, backtest, gate, prep
 
 OOS_START = pd.Timestamp("2026-01-01", tz="UTC")
@@ -40,6 +41,8 @@ def main() -> int:
     ap.add_argument("--discovery-artifact", required=True)
     ap.add_argument("--output", required=True)
     ap.add_argument("--handoff", required=True)
+    ap.add_argument("--data-manifest")
+    ap.add_argument("--source-validation-run-id", type=int)
     args = ap.parse_args()
 
     discovery_path = Path(args.discovery_artifact)
@@ -52,6 +55,12 @@ def main() -> int:
         raise RuntimeError("G13_DISCOVERY_OOS_POLICY_FAIL")
     if discovery.get("policy", {}).get("parameter_selection_used_2025") is not False:
         raise RuntimeError("G13_2025_SELECTION_CONTAMINATION")
+
+    data_provenance = None
+    if args.data_manifest:
+        if not args.source_validation_run_id or args.source_validation_run_id <= 0:
+            raise RuntimeError("G13_VALIDATION_SOURCE_RUN_ID_REQUIRED_WITH_MANIFEST")
+        data_provenance = verify_m15_manifest(args.data, args.data_manifest, require_pre_oos=True)
 
     df = prep(pd.read_csv(args.data))
     if df.index.max() >= OOS_START:
@@ -118,6 +127,8 @@ def main() -> int:
         "selection_used_2025": False,
         "oos_evaluated": False,
         "discovery_artifact_sha256": sha256_file(discovery_path),
+        "data_provenance": data_provenance,
+        "source_validation_run_id": args.source_validation_run_id,
         "pre_oos_qualified_count": len(rows),
         "validation_qualified_count": len(validation_passed),
         "candidates": rows,
@@ -134,7 +145,11 @@ def main() -> int:
     out.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
 
     handoff = {
-        "schema_version": "forexai.g13.candidate_handoff.v1",
+        "schema_version": "forexai.g13.candidate_handoff.frozen.v1",
+        "research_symbol": "EURUSD",
+        "research_timeframe": "M15",
+        "source_validation_run_id": args.source_validation_run_id,
+        "data_provenance": data_provenance,
         "source_validation_artifact": str(out),
         "source_validation_sha256": sha256_file(out),
         "research_timeframe": "M15",
