@@ -260,6 +260,15 @@ class DukascopyM1Ingestor:
                 days.append(current)
             current += timedelta(days=1)
 
+        started_at = time.monotonic()
+        total_days = len(days)
+        total_batches = (total_days + self.batch_size - 1) // self.batch_size
+        LOGGER.info(
+            "Starting Dukascopy M1 ingest: start=%s end_exclusive=%s requested_days=%d "
+            "batch_size=%d workers=%d",
+            start.isoformat(), end.isoformat(), total_days, self.batch_size, self.workers,
+        )
+
         def fetch(day: date) -> DownloadedDay | None:
             destination = self.raw_dir / f"{day:%Y-%m-%d}.json"
             url = self.url_for(day)
@@ -312,11 +321,28 @@ class DukascopyM1Ingestor:
                         continue
                     if downloaded_day is not None:
                         downloaded.append(downloaded_day)
+            completed_days = min(batch_start + len(batch), total_days)
+            LOGGER.info(
+                "Dukascopy ingest progress: batch=%d/%d processed_days=%d/%d "
+                "ready_days=%d failed_days=%d elapsed_seconds=%.1f",
+                batch_start // self.batch_size + 1,
+                total_batches,
+                completed_days,
+                total_days,
+                len(downloaded),
+                len(failures),
+                time.monotonic() - started_at,
+            )
             if batch_start + self.batch_size < len(days) and self.batch_pause > 0:
                 time.sleep(self.batch_pause)
 
         downloaded.sort(key=lambda item: item.day)
         if failures:
+            LOGGER.error(
+                "Dukascopy ingest incomplete: requested_days=%d ready_days=%d "
+                "failed_days=%d elapsed_seconds=%.1f",
+                total_days, len(downloaded), len(failures), time.monotonic() - started_at,
+            )
             details = "; ".join(
                 f"{day.isoformat()}: {message}"
                 for day, message in sorted(failures.items())[:5]
@@ -327,6 +353,17 @@ class DukascopyM1Ingestor:
             )
         if not downloaded:
             raise DukascopyIngestError("REAL_DATA_REQUIRED: no real Dukascopy files were downloaded")
+        source_counts: dict[str, int] = {}
+        for item in downloaded:
+            source_counts[item.source] = source_counts.get(item.source, 0) + 1
+        LOGGER.info(
+            "Dukascopy ingest complete: requested_days=%d ready_days=%d "
+            "source_days=%s elapsed_seconds=%.1f",
+            total_days,
+            len(downloaded),
+            json.dumps(source_counts, sort_keys=True),
+            time.monotonic() - started_at,
+        )
         return downloaded
 
     @staticmethod

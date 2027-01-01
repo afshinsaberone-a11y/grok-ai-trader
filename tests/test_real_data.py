@@ -478,3 +478,36 @@ def test_dukascopy_missing_sunday_data_fails_closed(tmp_path: Path, monkeypatch)
             pd.Timestamp("2026-01-02").date(),
             pd.Timestamp("2026-01-06").date(),
         )
+
+
+def test_download_range_emits_batch_progress(tmp_path: Path, monkeypatch, caplog):
+    """Historical downloads must expose periodic progress without changing source policy."""
+    ingestor = DukascopyM1Ingestor(
+        tmp_path, retries=1, workers=1, batch_size=2, batch_pause=0,
+    )
+
+    def fake_jetta(_url, destination, *, day, force=False):
+        destination.write_bytes(b'{"verified_source_fixture":true}')
+        return True
+
+    monkeypatch.setattr(ingestor, "_download", fake_jetta)
+    monkeypatch.setattr(
+        ingestor,
+        "_download_legacy",
+        lambda *_args, **_kwargs: pytest.fail("BI5 fallback should not be used"),
+    )
+    caplog.set_level("INFO", logger="research.real_data.dukascopy_ingest")
+
+    downloaded = ingestor.download_range(
+        pd.Timestamp("2026-01-02").date(),  # Friday
+        pd.Timestamp("2026-01-06").date(),  # Tuesday, exclusive
+    )
+
+    messages = [record.getMessage() for record in caplog.records]
+    progress = [message for message in messages if "Dukascopy ingest progress:" in message]
+    assert len(downloaded) == 3
+    assert len(progress) == 2
+    assert "processed_days=2/3" in progress[0]
+    assert "processed_days=3/3" in progress[1]
+    assert any("Starting Dukascopy M1 ingest:" in message for message in messages)
+    assert any("Dukascopy ingest complete:" in message for message in messages)

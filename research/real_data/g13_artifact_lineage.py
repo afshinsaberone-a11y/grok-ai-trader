@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -128,6 +129,37 @@ def verify_validation_artifact(
         "branch": source_run["head_branch"],
         "head_sha": str(source_run["head_sha"]).lower(),
         "repository_id": int(source_run["repository_id"]),
+    }
+
+
+def verify_validation_artifact_archive(
+    archive_path: str | Path,
+    *,
+    artifact_binding: dict[str, Any],
+) -> dict[str, Any]:
+    """Verify downloaded ZIP bytes against GitHub's artifact digest metadata."""
+    archive = Path(archive_path)
+    _require(archive.is_file() and archive.stat().st_size > 0,
+             "G13_LINEAGE_ARTIFACT_ARCHIVE_MISSING")
+    expected = _sha256(
+        artifact_binding.get("artifact_digest_sha256"),
+        "G13_LINEAGE_ARTIFACT_ARCHIVE_EXPECTED_DIGEST_INVALID",
+    )
+    actual = _file_sha256(archive)
+    _require(actual == expected, "G13_LINEAGE_ARTIFACT_ARCHIVE_DIGEST_MISMATCH")
+    try:
+        with zipfile.ZipFile(archive) as zipped:
+            _require(zipped.testzip() is None, "G13_LINEAGE_ARTIFACT_ARCHIVE_CORRUPT")
+            members = zipped.namelist()
+            _require(bool(members), "G13_LINEAGE_ARTIFACT_ARCHIVE_EMPTY")
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise G13LineageError("G13_LINEAGE_ARTIFACT_ARCHIVE_INVALID_ZIP") from exc
+    return {
+        "archive_sha256": actual,
+        "artifact_id": int(artifact_binding["artifact_id"]),
+        "artifact_digest_sha256": expected,
+        "member_count": len(members),
+        "size_in_bytes": archive.stat().st_size,
     }
 
 
@@ -277,6 +309,13 @@ def build_validation_lineage_envelope(
     handoff_path: str | Path,
 ) -> dict[str, Any]:
     """Bind the frozen handoff to the report, run, artifact and real-data bundle."""
+    _require(int(artifact_binding.get("run_id", -1)) == int(run_binding.get("run_id", -2)),
+             "G13_LINEAGE_ENVELOPE_ARTIFACT_RUN_MISMATCH")
+    _require(artifact_binding.get("branch") == run_binding.get("branch"),
+             "G13_LINEAGE_ENVELOPE_ARTIFACT_BRANCH_MISMATCH")
+    _require(str(artifact_binding.get("head_sha", "")).lower()
+             == str(run_binding.get("head_sha", "")).lower(),
+             "G13_LINEAGE_ENVELOPE_ARTIFACT_SHA_MISMATCH")
     report_path = Path(validation_report_path)
     handoff_file = Path(handoff_path)
     _require(report_path.is_file() and handoff_file.is_file(),
@@ -285,6 +324,8 @@ def build_validation_lineage_envelope(
     handoff = json.loads(handoff_file.read_text(encoding="utf-8"))
     report_sha = _file_sha256(report_path)
     handoff_sha = _file_sha256(handoff_file)
+    _require(report.get("data_sha256") == bundle_binding["m15_data_sha256"],
+             "G13_LINEAGE_VALIDATION_DATA_HASH_MISMATCH")
 
     _require(report.get("real_data_only") is True, "G13_LINEAGE_VALIDATION_NOT_REAL_DATA")
     _require(report.get("symbol") == "EURUSD" and report.get("timeframe") == "M15",
@@ -327,6 +368,9 @@ def build_validation_lineage_envelope(
     candidate_ids = [int(item.get("candidate_id", -1)) for item in candidates]
     _require(len(set(candidate_ids)) == len(candidate_ids) and all(x > 0 for x in candidate_ids),
              "G13_LINEAGE_HANDOFF_CANDIDATE_IDS_INVALID")
+    report_candidate_ids = [int(item["candidate_id"]) for item in report_candidates]
+    _require(candidate_ids == report_candidate_ids,
+             "G13_LINEAGE_HANDOFF_CANDIDATE_ORDER_MISMATCH")
     for item in candidates:
         candidate_id = int(item["candidate_id"])
         source = report_by_id.get(candidate_id)
@@ -337,6 +381,11 @@ def build_validation_lineage_envelope(
         config_hash = _sha256(item.get("config_hash"), "G13_LINEAGE_CONFIG_HASH_INVALID")
         _require(config_hash == _canonical_config_hash(params),
                  "G13_LINEAGE_HANDOFF_CONFIG_HASH_MISMATCH")
+        _require(item.get("validation_pass") is True,
+                 "G13_LINEAGE_HANDOFF_CANDIDATE_NOT_VALIDATED")
+        _require(item.get("selection_frozen") is True
+                 and item.get("oos_optimization_allowed") is False,
+                 "G13_LINEAGE_HANDOFF_CANDIDATE_POLICY_FAIL")
 
     return {
         "schema_version": "forexai.g13.validation_lineage.v1",

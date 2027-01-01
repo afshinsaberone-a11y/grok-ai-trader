@@ -53,7 +53,9 @@ def main() -> int:
     if discovery.get("policy", {}).get("parameter_selection_used_2025") is not False:
         raise RuntimeError("G13_2025_SELECTION_CONTAMINATION")
 
-    df = prep(pd.read_csv(args.data))
+    data_path = Path(args.data)
+    data_sha256 = sha256_file(data_path)
+    df = prep(pd.read_csv(data_path))
     if df.index.max() >= OOS_START:
         raise RuntimeError("G13_DATASET_CONTAINS_2026")
     if df.index.min() < DISCOVERY_START:
@@ -114,6 +116,7 @@ def main() -> int:
         "validation_year": 2025,
         "oos_year": 2026,
         "real_data_only": True,
+        "data_sha256": data_sha256,
         "selection_years": [2022, 2023, 2024],
         "selection_used_2025": False,
         "oos_evaluated": False,
