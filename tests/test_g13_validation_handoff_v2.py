@@ -123,6 +123,66 @@ def test_upgrades_v1_handoff_to_exact_v2_lineage(tmp_path: Path):
     assert upgraded["demo_trading_allowed"] is False
     assert upgraded["live_trading_allowed"] is False
 
+    from research.real_data.g13_artifact_lineage import (
+        build_validation_lineage_envelope,
+        verify_dukascopy_pre_oos_bundle,
+        verify_validation_artifact,
+        verify_validation_run,
+    )
+    run = {
+        "id": 71001,
+        "name": "ForexAI G13 Validation M15",
+        "path": ".github/workflows/forexai-g13-validation-m15.yml",
+        "head_branch": "main",
+        "head_sha": "a" * 40,
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+    }
+    artifact = {
+        "id": 81001,
+        "name": "g13-validation-m15",
+        "expired": False,
+        "size_in_bytes": 1024,
+        "digest": "sha256:" + "b" * 64,
+        "workflow_run": {
+            "id": 71001,
+            "head_branch": "main",
+            "head_sha": "a" * 40,
+            "repository_id": 1328495292,
+            "head_repository_id": 1328495292,
+        },
+    }
+    run_binding = verify_validation_run(
+        run, expected_run_id=71001,
+        expected_workflow_name="ForexAI G13 Validation M15",
+        expected_workflow_path=".github/workflows/forexai-g13-validation-m15.yml",
+        expected_head_sha="a" * 40,
+    )
+    artifact_binding = verify_validation_artifact(
+        artifact, expected_artifact_id=81001,
+        expected_artifact_name="g13-validation-m15",
+        expected_run_id=71001, expected_branch="main",
+        expected_head_sha="a" * 40, expected_repository_id=1328495292,
+    )
+    bundle_binding = verify_dukascopy_pre_oos_bundle(
+        m1_data_path=paths[0], m1_manifest_path=paths[1],
+        m15_data_path=paths[2], m15_manifest_path=paths[3],
+        bundle_path=paths[4],
+    )
+    envelope = build_validation_lineage_envelope(
+        run_binding=run_binding,
+        artifact_binding=artifact_binding,
+        bundle_binding=bundle_binding,
+        validation_report_path=report_path,
+        handoff_path=output,
+    )
+    assert envelope["status"] == "VERIFIED"
+    assert envelope["source_artifact"]["artifact_id"] == 81001
+    assert envelope["source_validation"]["run_id"] == 71001
+    assert envelope["candidate_count"] == 1
+    assert envelope["promotion_allowed"] is False
+
 
 def test_rejects_stale_validation_report_hash(tmp_path: Path):
     paths = _source_bundle(tmp_path)
