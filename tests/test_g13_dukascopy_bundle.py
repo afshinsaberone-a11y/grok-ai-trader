@@ -140,5 +140,7 @@ def test_diagnostic_workflow_is_manual_real_dukascopy_and_pre_oos_only():
     assert "forexai-g13-oos-m15-current-v2.yml" in content
     assert "cancel-in-progress: true" in content
     assert "G13_DIAGNOSTIC_PRE_INGEST_GATES_VERIFIED" in content
+    assert 'oos_clear == "true"' in content
+    assert "G13_DIAGNOSTIC_OOS_NOT_TERMINAL_AFTER_WAIT" in content
     assert "official_g13_watchdog_run_id" in content
     assert "official_g13_oos_run_id" in content
