@@ -109,10 +109,12 @@ jobs:
             echo "G13_DIAGNOSTIC_MAIN_MOVED_BEFORE_INGEST current=$current_main expected=$expected"
             exit 1
           }
-          echo "G13_WATCHDOG_RUN_ID=$watchdog_run_id" >> "$GITHUB_ENV"
-          echo "G13_WATCHDOG_CONCLUSION=$watchdog_conclusion" >> "$GITHUB_ENV"
-          echo "G13_OOS_RUN_ID=$oos_run_id" >> "$GITHUB_ENV"
-          echo "G13_OOS_CONCLUSION=$oos_conclusion" >> "$GITHUB_ENV"
+          {
+            echo "G13_WATCHDOG_RUN_ID=$watchdog_run_id"
+            echo "G13_WATCHDOG_CONCLUSION=$watchdog_conclusion"
+            echo "G13_OOS_RUN_ID=$oos_run_id"
+            echo "G13_OOS_CONCLUSION=$oos_conclusion"
+          } >> "$GITHUB_ENV"
           echo "G13_DIAGNOSTIC_PRE_INGEST_GATES_VERIFIED=true SHA=$expected"
       - name: Setup Python
         uses: actions/setup-python@v5
