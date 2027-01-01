@@ -45,6 +45,15 @@ ARTIFACT = {
 }
 
 
+def _candidate():
+    params = {
+        "atr_mult": 1.0, "min_delta": 0.0003, "pivot": 3,
+        "rr": 1.5, "rsi_high": 70, "rsi_low": 30, "side": "short",
+    }
+    raw = json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {"candidate_id": 7, "params": params, "config_hash": hashlib.sha256(raw).hexdigest()}
+
+
 def _bundle(tmp_path: Path):
     timestamps = pd.date_range("2024-01-08T00:00:00Z", periods=30, freq="min")
     frame = pd.DataFrame({
@@ -230,6 +239,7 @@ def test_validation_handoff_must_bind_run_and_validation_report(tmp_path: Path):
     report = {
         "real_data_only": True, "symbol": "EURUSD", "timeframe": "M15",
         "oos_evaluated": False, "champion": None, "validation_qualified_count": 1,
+        "candidates": [{**_candidate(), "validation_pass": True}],
     }
     report_path.write_text(json.dumps(report), encoding="utf-8")
     report_sha = sha256_file(report_path)
@@ -246,7 +256,7 @@ def test_validation_handoff_must_bind_run_and_validation_report(tmp_path: Path):
             "parameters_are_frozen": True, "oos_optimization_disabled": True,
             "validation_must_approve": True, "robustness_may_not_select": True,
         },
-        "candidates": [{"candidate_id": 7}],
+        "candidates": [_candidate()],
     }
     handoff_path.write_text(json.dumps(handoff), encoding="utf-8")
     run_binding = verify_validation_run(
@@ -284,6 +294,7 @@ def test_handoff_from_another_validation_run_is_rejected(tmp_path: Path):
     report_path.write_text(json.dumps({
         "real_data_only": True, "symbol": "EURUSD", "timeframe": "M15",
         "oos_evaluated": False, "champion": None, "validation_qualified_count": 1,
+        "candidates": [{**_candidate(), "validation_pass": True}],
     }), encoding="utf-8")
     handoff = {
         "schema_version": "forexai.g13.candidate_handoff.v2",
