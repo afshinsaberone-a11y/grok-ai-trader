@@ -184,6 +184,41 @@ def test_upgrades_v1_handoff_to_exact_v2_lineage(tmp_path: Path):
     assert envelope["promotion_allowed"] is False
 
 
+def test_rejects_reordered_frozen_candidates(tmp_path: Path):
+    paths = _source_bundle(tmp_path)
+    report_path, legacy_path = _validation_files(tmp_path, paths)
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    legacy = json.loads(legacy_path.read_text(encoding="utf-8"))
+    params = dict(report["candidates"][0]["params"])
+    params["pivot"] = 5
+    canonical = json.dumps(params, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    second_hash = hashlib.sha256(canonical).hexdigest()
+    report["candidates"].append({
+        "candidate_id": 8, "params": params, "validation_pass": True,
+    })
+    report["validation_qualified_count"] = 2
+    report_path.write_text(json.dumps(report, sort_keys=True), encoding="utf-8")
+    second = {
+        **legacy["candidates"][0],
+        "candidate_id": 8,
+        "params": params,
+        "config_hash": second_hash,
+    }
+    legacy["validation_qualified_count"] = 2
+    legacy["source_validation_sha256"] = sha256_file(report_path)
+    legacy["candidates"] = [second, legacy["candidates"][0]]
+    legacy_path.write_text(json.dumps(legacy, sort_keys=True), encoding="utf-8")
+    with pytest.raises(G13HandoffV2Error, match="CANDIDATE_ORDER_MISMATCH"):
+        build_v2_handoff(
+            validation_report_path=report_path,
+            legacy_handoff_path=legacy_path,
+            m1_data_path=paths[0], m1_manifest_path=paths[1],
+            m15_data_path=paths[2], m15_manifest_path=paths[3],
+            bundle_path=paths[4], validation_run_id=71001,
+            validation_head_sha="a" * 40, output_path=tmp_path / "bad.json",
+        )
+
+
 def test_rejects_stale_validation_report_hash(tmp_path: Path):
     paths = _source_bundle(tmp_path)
     report_path, legacy_path = _validation_files(tmp_path, paths)
