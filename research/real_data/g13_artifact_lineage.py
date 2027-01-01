@@ -277,6 +277,13 @@ def build_validation_lineage_envelope(
     handoff_path: str | Path,
 ) -> dict[str, Any]:
     """Bind the frozen handoff to the report, run, artifact and real-data bundle."""
+    _require(int(artifact_binding.get("run_id", -1)) == int(run_binding.get("run_id", -2)),
+             "G13_LINEAGE_ENVELOPE_ARTIFACT_RUN_MISMATCH")
+    _require(artifact_binding.get("branch") == run_binding.get("branch"),
+             "G13_LINEAGE_ENVELOPE_ARTIFACT_BRANCH_MISMATCH")
+    _require(str(artifact_binding.get("head_sha", "")).lower()
+             == str(run_binding.get("head_sha", "")).lower(),
+             "G13_LINEAGE_ENVELOPE_ARTIFACT_SHA_MISMATCH")
     report_path = Path(validation_report_path)
     handoff_file = Path(handoff_path)
     _require(report_path.is_file() and handoff_file.is_file(),
