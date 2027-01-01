@@ -77,3 +77,19 @@ The full monthly archives additionally contain eight conflicting duplicate times
 The repository now stores the explicit status in `research/real_data/HISTDATA_TIMEZONE_CONTRACT_STATUS.json`. The v31 workflow must call `research.real_data.source_contract` before ingesting any HistData bars. Unless the source contract is explicitly marked `VERIFIED`, approved for research, scoped to EURUSD M1/M5, and accompanied by a timezone plus verification evidence, the workflow exits with `REAL_DATA_SOURCE_CONTRACT_HOLD` and preserves the status artifact. Unit tests cover the HOLD, missing evidence and approved states.
 
 This gate is not a relaxation or replacement of the OHLCV quality validator. Both source-contract verification and the existing strict real-data validation must pass before any candidate statistics can be produced. A structurally PASS manifest alone is insufficient to establish correct UTC alignment.
+
+## 7. Separate Dukascopy diagnostic route — 2027-01-01
+
+The HistData-backed v31 workflow remains blocked by the unresolved HistData source-contract HOLD. That gate is not changed by this diagnostic route.
+
+A separate, exact-main push workflow may consume real Dukascopy EURUSD BID M1, validate its UTC timestamps and complete session bars, and deterministically resample complete M1 groups into M5. It then runs the same four v31 setup families and the same 384 predeclared combinations using the existing BID-side execution model and fixed base/stress costs.
+
+This route is explicitly **DIAGNOSTIC_ONLY**:
+- it is not official G13 OOS evidence and does not resolve or override HistData HOLD;
+- it uses 2022–2024 for discovery and 2025 for fixed-candidate validation;
+- 2026 is not loaded or evaluated;
+- M1 parent bytes, M1 manifest, M5 data and M5 manifest are bound by SHA-256 in a diagnostic bundle;
+- per-family accounting reports the 96 predeclared combinations for each of the four setup families, pre-OOS qualification counts, validation shortlist counts and validation pass counts;
+- no Champion is selected, no Promotion is performed, and EA/demo/live permissions remain false.
+
+The workflow waits for the exact-SHA official G13 Watchdog and any exact-SHA OOS run to become terminal before ingesting data. It rechecks that main has not moved before and after the study. A successful diagnostic can show comparative research evidence, but cannot authorize production use.
