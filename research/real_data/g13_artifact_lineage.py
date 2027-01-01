@@ -324,6 +324,8 @@ def build_validation_lineage_envelope(
     handoff = json.loads(handoff_file.read_text(encoding="utf-8"))
     report_sha = _file_sha256(report_path)
     handoff_sha = _file_sha256(handoff_file)
+    _require(report.get("data_sha256") == bundle_binding["m15_data_sha256"],
+             "G13_LINEAGE_VALIDATION_DATA_HASH_MISMATCH")
 
     _require(report.get("real_data_only") is True, "G13_LINEAGE_VALIDATION_NOT_REAL_DATA")
     _require(report.get("symbol") == "EURUSD" and report.get("timeframe") == "M15",
@@ -366,6 +368,9 @@ def build_validation_lineage_envelope(
     candidate_ids = [int(item.get("candidate_id", -1)) for item in candidates]
     _require(len(set(candidate_ids)) == len(candidate_ids) and all(x > 0 for x in candidate_ids),
              "G13_LINEAGE_HANDOFF_CANDIDATE_IDS_INVALID")
+    report_candidate_ids = [int(item["candidate_id"]) for item in report_candidates]
+    _require(candidate_ids == report_candidate_ids,
+             "G13_LINEAGE_HANDOFF_CANDIDATE_ORDER_MISMATCH")
     for item in candidates:
         candidate_id = int(item["candidate_id"])
         source = report_by_id.get(candidate_id)
@@ -376,6 +381,11 @@ def build_validation_lineage_envelope(
         config_hash = _sha256(item.get("config_hash"), "G13_LINEAGE_CONFIG_HASH_INVALID")
         _require(config_hash == _canonical_config_hash(params),
                  "G13_LINEAGE_HANDOFF_CONFIG_HASH_MISMATCH")
+        _require(item.get("validation_pass") is True,
+                 "G13_LINEAGE_HANDOFF_CANDIDATE_NOT_VALIDATED")
+        _require(item.get("selection_frozen") is True
+                 and item.get("oos_optimization_allowed") is False,
+                 "G13_LINEAGE_HANDOFF_CANDIDATE_POLICY_FAIL")
 
     return {
         "schema_version": "forexai.g13.validation_lineage.v1",
