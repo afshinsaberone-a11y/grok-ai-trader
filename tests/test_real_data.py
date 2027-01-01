@@ -479,6 +479,7 @@ def test_dukascopy_missing_sunday_data_fails_closed(tmp_path: Path, monkeypatch)
             pd.Timestamp("2026-01-06").date(),
         )
 
+
 def test_download_range_emits_batch_progress(tmp_path: Path, monkeypatch, caplog):
     """Historical downloads must expose periodic progress without changing source policy."""
     ingestor = DukascopyM1Ingestor(
