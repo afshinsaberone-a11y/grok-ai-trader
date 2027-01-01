@@ -58,6 +58,7 @@ def _validation_files(tmp_path: Path, paths):
         "symbol": "EURUSD",
         "timeframe": "M15",
         "real_data_only": True,
+        "data_sha256": sha256_file(paths[2]),
         "selection_used_2025": False,
         "oos_evaluated": False,
         "champion": None,
@@ -226,6 +227,27 @@ def test_rejects_stale_validation_report_hash(tmp_path: Path):
     handoff["source_validation_sha256"] = "d" * 64
     legacy_path.write_text(json.dumps(handoff), encoding="utf-8")
     with pytest.raises(G13HandoffV2Error, match="VALIDATION_REPORT_HASH_MISMATCH"):
+        build_v2_handoff(
+            validation_report_path=report_path,
+            legacy_handoff_path=legacy_path,
+            m1_data_path=paths[0], m1_manifest_path=paths[1],
+            m15_data_path=paths[2], m15_manifest_path=paths[3],
+            bundle_path=paths[4], validation_run_id=71001,
+            validation_head_sha="a" * 40, output_path=tmp_path / "bad.json",
+        )
+
+
+def test_rejects_validation_report_from_different_dataset(tmp_path: Path):
+    paths = _source_bundle(tmp_path)
+    report_path, legacy_path = _validation_files(tmp_path, paths)
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    report["data_sha256"] = "f" * 64
+    report_path.write_text(json.dumps(report, sort_keys=True), encoding="utf-8")
+    legacy = json.loads(legacy_path.read_text(encoding="utf-8"))
+    legacy["source_validation_sha256"] = sha256_file(report_path)
+    legacy_path.write_text(json.dumps(legacy, sort_keys=True), encoding="utf-8")
+
+    with pytest.raises(G13HandoffV2Error, match="VALIDATION_DATA_HASH_MISMATCH"):
         build_v2_handoff(
             validation_report_path=report_path,
             legacy_handoff_path=legacy_path,
