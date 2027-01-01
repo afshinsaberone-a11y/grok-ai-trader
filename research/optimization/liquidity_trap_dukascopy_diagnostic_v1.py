@@ -55,7 +55,15 @@ def verify_m1_input(data_path: Path, manifest_path: Path) -> tuple[pd.DataFrame,
     if manifest.get("timezone") != "UTC" or manifest.get("quality_status") != "PASS":
         raise RuntimeError("LIQUIDITY_TRAP_DUKASCOPY_M1_MANIFEST_NOT_UTC_PASS")
     source = str(manifest.get("source", ""))
-    if not source.startswith("Dukascopy") or "BID" not in source.upper():
+    # The ingestor emits this exact mixed-source label when both real JETTA BID
+    # and legacy BI5 BID archives were used; its component source labels are
+    # explicitly BID-only even though the aggregate label omits the token.
+    mixed_bid_source = (
+        "Dukascopy real EURUSD M1 (JETTA JSON + legacy BI5 fallback)"
+    )
+    if not source.startswith("Dukascopy") or (
+        "BID" not in source.upper() and source != mixed_bid_source
+    ):
         raise RuntimeError("LIQUIDITY_TRAP_DUKASCOPY_BID_SOURCE_REQUIRED")
 
     data_sha = sha256_file(data_path)
