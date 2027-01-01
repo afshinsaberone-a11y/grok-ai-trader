@@ -11,6 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+
+from research.real_data.validator import validate_ohlcv
+
 
 class G13LineageError(RuntimeError):
     """Raised when a G13 Validation run, artifact, or dataset lineage is untrusted."""
@@ -164,6 +168,25 @@ def verify_dukascopy_pre_oos_bundle(
     m15_manifest_sha = _file_sha256(m15_manifest_file)
     bundle_sha = _file_sha256(bundle_file)
 
+    # Re-validate the actual archived CSV bytes; a matching hash alone does not
+    # establish that the manifest's row count and timestamp range describe them.
+    m1_frame = pd.read_csv(m1_data)
+    m15_frame = pd.read_csv(m15_data)
+    _require(not m1_frame.empty and not m15_frame.empty, "G13_LINEAGE_DATASET_EMPTY")
+    m1_timestamps = pd.to_datetime(m1_frame["timestamp"], utc=True, errors="raise")
+    m15_timestamps = pd.to_datetime(m15_frame["timestamp"], utc=True, errors="raise")
+    for label, timestamps in (("M1", m1_timestamps), ("M15", m15_timestamps)):
+        _require(timestamps.is_monotonic_increasing and not timestamps.duplicated().any(),
+                 f"G13_LINEAGE_{label}_TIMESTAMPS_INVALID")
+    m1_quality = validate_ohlcv(
+        m1_frame, symbol="EURUSD", timeframe="M1", require_complete_bars=True
+    )
+    m15_quality = validate_ohlcv(
+        m15_frame, symbol="EURUSD", timeframe="M15", require_complete_bars=True
+    )
+    _require(m1_quality.status == "PASS", "G13_LINEAGE_M1_QUALITY_RECHECK_FAILED")
+    _require(m15_quality.status == "PASS", "G13_LINEAGE_M15_QUALITY_RECHECK_FAILED")
+
     _require(m1_manifest.get("data_sha256") == m1_data_sha, "G13_LINEAGE_M1_DATA_HASH_MISMATCH")
     _require(m15_manifest.get("data_sha256") == m15_data_sha, "G13_LINEAGE_M15_DATA_HASH_MISMATCH")
     _require(m15_manifest.get("parent_manifest_sha256") == m1_manifest_sha,
@@ -207,6 +230,12 @@ def verify_dukascopy_pre_oos_bundle(
         _require(start >= discovery_start and end < oos_start,
                  f"G13_LINEAGE_{label}_OOS_BOUNDARY_FAIL")
         _require(int(manifest.get("rows", 0)) > 0, f"G13_LINEAGE_{label}_ROWS_INVALID")
+        timestamps = m1_timestamps if label == "M1" else m15_timestamps
+        _require(int(manifest.get("rows", -1)) == len(timestamps),
+                 f"G13_LINEAGE_{label}_ROW_COUNT_MISMATCH")
+        _require(start == timestamps.min().to_pydatetime().astimezone(timezone.utc)
+                 and end == timestamps.max().to_pydatetime().astimezone(timezone.utc),
+                 f"G13_LINEAGE_{label}_TIME_RANGE_MISMATCH")
 
     _require(m15_manifest.get("parent_source") == m1_manifest.get("source")
              or child.get("source_hash") == m1_manifest.get("source_hash"),
