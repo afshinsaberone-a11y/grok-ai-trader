@@ -282,6 +282,59 @@ def test_validation_handoff_must_bind_run_and_validation_report(tmp_path: Path):
     assert envelope["promotion_allowed"] is False
 
 
+def test_lineage_envelope_rejects_artifact_from_another_run(tmp_path: Path):
+    paths = _bundle(tmp_path)
+    bundle_binding = verify_dukascopy_pre_oos_bundle(
+        m1_data_path=paths[0], m1_manifest_path=paths[1],
+        m15_data_path=paths[2], m15_manifest_path=paths[3],
+        bundle_path=paths[4],
+    )
+    report_path = tmp_path / "validation.json"
+    handoff_path = tmp_path / "handoff.json"
+    candidate_params = {
+        "atr_mult": 1.0, "min_delta": 0.0003, "pivot": 3,
+        "rr": 1.5, "rsi_high": 70, "rsi_low": 30, "side": "short",
+    }
+    config = hashlib.sha256(
+        json.dumps(candidate_params, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    report = {
+        "real_data_only": True, "symbol": "EURUSD", "timeframe": "M15",
+        "oos_evaluated": False, "champion": None, "validation_qualified_count": 1,
+        "candidates": [{"candidate_id": 7, "params": candidate_params, "validation_pass": True}],
+    }
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    handoff = {
+        "schema_version": "forexai.g13.candidate_handoff.v2",
+        "source_validation_sha256": sha256_file(report_path),
+        "source_validation_run_id": 71001,
+        "source_validation_head_sha": "a" * 40,
+        "source_data_sha256": bundle_binding["m15_data_sha256"],
+        "source_manifest_sha256": bundle_binding["m15_manifest_sha256"],
+        "source_bundle_sha256": bundle_binding["bundle_sha256"],
+        "oos_policy": {"loaded": False, "status": "HELD_OUT"},
+        "handoff_policy": {
+            "parameters_are_frozen": True, "oos_optimization_disabled": True,
+            "validation_must_approve": True, "robustness_may_not_select": True,
+        },
+        "candidates": [{"candidate_id": 7, "params": candidate_params, "config_hash": config}],
+    }
+    handoff_path.write_text(json.dumps(handoff), encoding="utf-8")
+    run_binding = {
+        "run_id": 71001, "head_sha": "a" * 40, "branch": "main",
+    }
+    artifact_binding = {
+        "artifact_id": 81002, "run_id": 71002,
+        "head_sha": "a" * 40, "branch": "main",
+    }
+    with pytest.raises(G13LineageError, match="ENVELOPE_ARTIFACT_RUN_MISMATCH"):
+        build_validation_lineage_envelope(
+            run_binding=run_binding, artifact_binding=artifact_binding,
+            bundle_binding=bundle_binding,
+            validation_report_path=report_path, handoff_path=handoff_path,
+        )
+
+
 def test_handoff_from_another_validation_run_is_rejected(tmp_path: Path):
     paths = _bundle(tmp_path)
     bundle_binding = verify_dukascopy_pre_oos_bundle(
