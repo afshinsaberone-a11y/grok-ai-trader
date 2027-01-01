@@ -1,5 +1,7 @@
 name: ForexAI Liquidity Trap Dukascopy Diagnostic v1
 
+# Every diagnostic push must be paired with an exact-SHA official G13 watchdog gate.
+
 on:
   push:
     branches: [main]
