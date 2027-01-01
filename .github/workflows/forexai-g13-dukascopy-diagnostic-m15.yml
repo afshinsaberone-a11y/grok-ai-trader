@@ -1,0 +1,143 @@
+name: ForexAI G13 Dukascopy Pre-OOS Diagnostic M15
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: g13-dukascopy-pre-oos-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  pre-oos-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Restore Dukascopy raw M1 cache
+        id: dukascopy_cache_restore
+        uses: actions/cache/restore@v4
+        with:
+          path: data/real/raw/EURUSD/m1
+          key: dukascopy-eurusd-m1-v1-${{ github.run_id }}
+          restore-keys: |
+            dukascopy-eurusd-m1-v1-
+      - name: Download and validate real Dukascopy EURUSD M1, 2022-2025 only
+        run: |
+          set -euo pipefail
+          python -m research.real_data.dukascopy_ingest \
+            --symbol EURUSD --timeframe M1 \
+            --start 2022-01-01 --end 2026-01-01 \
+            --output data/real --validate --manifest \
+            --timeout 60 --retries 8 --workers 4 --batch-size 5 --batch-pause 2
+          test -s data/real/normalized/EURUSD_M1_20220101_20251231.csv
+          test -s data/real/normalized/EURUSD_M1_20220101_20251231.manifest.json
+      - name: Build strict M15 bundle and verify parent hashes
+        run: |
+          python -m research.real_data.g13_dukascopy_bundle \
+            --m1-data data/real/normalized/EURUSD_M1_20220101_20251231.csv \
+            --m1-manifest data/real/normalized/EURUSD_M1_20220101_20251231.manifest.json \
+            --m15-data data/real/normalized/EURUSD_M15_20220101_20251231.csv \
+            --m15-manifest data/real/normalized/EURUSD_M15_20220101_20251231.manifest.json \
+            --bundle artifacts/g13-dukascopy-pre-oos-bundle-m15.json
+      - name: Verify pre-OOS coverage and byte lineage
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          import pandas as pd
+
+          bundle=json.loads(Path("artifacts/g13-dukascopy-pre-oos-bundle-m15.json").read_text(encoding="utf-8"))
+          data=Path("data/real/normalized/EURUSD_M15_20220101_20251231.csv")
+          manifest=Path("data/real/normalized/EURUSD_M15_20220101_20251231.manifest.json")
+          d=pd.read_csv(data)
+          ts=pd.to_datetime(d["timestamp"],utc=True,errors="raise")
+          assert bundle["status"]=="VERIFIED"
+          assert bundle["real_data_only"] is True and bundle["synthetic_data"] is False
+          assert bundle["oos_policy"]=={"loaded":False,"status":"HELD_OUT"}
+          assert ts.min()<pd.Timestamp("2022-01-15",tz="UTC")
+          assert ts.max()>=pd.Timestamp("2025-12-15",tz="UTC")
+          assert ts.max()<pd.Timestamp("2026-01-01",tz="UTC")
+          assert hashlib.sha256(data.read_bytes()).hexdigest()==bundle["m15"]["data_sha256"]
+          assert hashlib.sha256(manifest.read_bytes()).hexdigest()==bundle["m15"]["manifest_sha256"]
+          print("G13_DUKASCOPY_PRE_OOS_BUNDLE_OK",len(d),ts.min().isoformat(),ts.max().isoformat())
+          print("M15_DATA_SHA256",bundle["m15"]["data_sha256"])
+          print("PARENT_M1_DATA_SHA256",bundle["parent_m1"]["data_sha256"])
+          PY
+      - name: Run real-data G13 discovery (pre-OOS)
+        run: |
+          python -m research.optimization.rsi_divergence_discovery_g13 \
+            --data data/real/normalized/EURUSD_M15_20220101_20251231.csv \
+            --output artifacts/rsi-divergence-g13-M15.json
+      - name: Run independent Validation for 2025 (2026 remains held out)
+        run: |
+          python -m research.optimization.g13_validation_m15 \
+            --data data/real/normalized/EURUSD_M15_20220101_20251231.csv \
+            --discovery-artifact artifacts/rsi-divergence-g13-M15.json \
+            --output artifacts/g13-validation-m15.json \
+            --handoff artifacts/g13-candidate-handoff-m15.json
+      - name: Run frozen-candidate Robustness on same real M15 data
+        run: |
+          python -m research.optimization.g13_robustness_m15 \
+            --data data/real/normalized/EURUSD_M15_20220101_20251231.csv \
+            --handoff artifacts/g13-candidate-handoff-m15.json \
+            --output artifacts/g13-robustness-m15.json
+      - name: Record independent diagnostic provenance (not Promotion evidence)
+        run: |
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          bundle=Path("artifacts/g13-dukascopy-pre-oos-bundle-m15.json")
+          payload={
+            "schema_version":"forexai.g13.dukascopy_pre_oos_diagnostic.m15.v1",
+            "status":"DIAGNOSTIC_ONLY",
+            "workflow_run_id":int(os.environ["GITHUB_RUN_ID"]),
+            "head_sha":os.environ["GITHUB_SHA"],
+            "bundle_sha256":hashlib.sha256(bundle.read_bytes()).hexdigest(),
+            "validation_sha256":hashlib.sha256(Path("artifacts/g13-validation-m15.json").read_bytes()).hexdigest(),
+            "handoff_sha256":hashlib.sha256(Path("artifacts/g13-candidate-handoff-m15.json").read_bytes()).hexdigest(),
+            "robustness_sha256":hashlib.sha256(Path("artifacts/g13-robustness-m15.json").read_bytes()).hexdigest(),
+            "source":"Dukascopy real EURUSD BID M1 resampled to M15",
+            "real_data_only":True,
+            "synthetic_data":False,
+            "oos_evaluated":False,
+            "promotion_allowed":False,
+            "ea_generation_allowed":False,
+            "demo_trading_allowed":False,
+            "live_trading_allowed":False,
+          }
+          Path("artifacts/g13-dukascopy-diagnostic-provenance.json").write_text(json.dumps(payload,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+          print("G13_DUKASCOPY_DIAGNOSTIC_ONLY",payload)
+          PY
+      - name: Save Dukascopy raw M1 cache for later exact source run
+        if: always() && steps.dukascopy_cache_restore.outcome == 'success' && hashFiles('data/real/raw/EURUSD/m1/**') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: data/real/raw/EURUSD/m1
+          key: dukascopy-eurusd-m1-v1-${{ github.run_id }}
+      - name: Upload complete Dukascopy pre-OOS diagnostic evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: g13-dukascopy-pre-oos-diagnostic-m15
+          path: |
+            data/real/normalized/EURUSD_M1_20220101_20251231.csv
+            data/real/normalized/EURUSD_M1_20220101_20251231.manifest.json
+            data/real/normalized/EURUSD_M15_20220101_20251231.csv
+            data/real/normalized/EURUSD_M15_20220101_20251231.manifest.json
+            artifacts/g13-dukascopy-pre-oos-bundle-m15.json
+            artifacts/rsi-divergence-g13-M15.json
+            artifacts/g13-validation-m15.json
+            artifacts/g13-candidate-handoff-m15.json
+            artifacts/g13-robustness-m15.json
+            artifacts/g13-dukascopy-diagnostic-provenance.json
+          if-no-files-found: error

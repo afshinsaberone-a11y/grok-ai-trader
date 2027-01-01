@@ -136,6 +136,7 @@ jobs:
           ./actionlint .github/workflows/forexai-g13-controlled-demo-execution-collector-m15.yml
           ./actionlint .github/workflows/forexai-g13-promotion-m15.yml
           ./actionlint .github/workflows/forexai-g13-oos-m15-current-v2.yml
+          ./actionlint .github/workflows/forexai-g13-dukascopy-diagnostic-m15.yml
 
       - name: Compile all G13 Python gates
         run: |
