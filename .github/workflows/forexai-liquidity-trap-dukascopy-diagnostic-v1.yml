@@ -233,6 +233,7 @@ jobs:
           path: |
             data/real/normalized/EURUSD_M1_20220101_20251231.csv
             data/real/normalized/EURUSD_M1_20220101_20251231.manifest.json
+            data/real/raw/EURUSD/m1/**
             data/real/normalized/EURUSD_M5_20220101_20251231.csv
             data/real/normalized/EURUSD_M5_20220101_20251231.manifest.json
             artifacts/g13-gate-context.json
