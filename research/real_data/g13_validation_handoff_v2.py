@@ -108,6 +108,8 @@ def build_v2_handoff(
     frozen_ids = [int(item.get("candidate_id", -1)) for item in frozen_candidates]
     _require(len(set(frozen_ids)) == len(frozen_ids) and all(x > 0 for x in frozen_ids),
              "G13_HANDOFF_CANDIDATE_IDS_INVALID")
+    report_order = [int(item["candidate_id"]) for item in report_candidates]
+    _require(frozen_ids == report_order, "G13_HANDOFF_CANDIDATE_ORDER_MISMATCH")
     for item in frozen_candidates:
         cid = int(item["candidate_id"])
         source = by_id.get(cid)
