@@ -12,8 +12,10 @@ permissions:
   contents: read
 
 concurrency:
+  # A newly registered exact-main diagnostic replaces an older queued attempt.
+  # This prevents an abandoned pending run from permanently blocking the workflow.
   group: g13-dukascopy-pre-oos-diagnostic
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   pre-oos-diagnostic:
@@ -22,6 +24,89 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Require exact-SHA official G13 chain terminal before market-data download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || {
+            echo "G13_DIAGNOSTIC_REQUIRES_MAIN_REF"
+            exit 1
+          }
+          expected="$GITHUB_SHA"
+          watchdog_run_id=""
+          watchdog_conclusion=""
+          for attempt in $(seq 1 240); do
+            current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+            [[ "$current_main" == "$expected" ]] || {
+              echo "G13_DIAGNOSTIC_STALE_MAIN_BEFORE_INGEST current=$current_main expected=$expected"
+              exit 1
+            }
+            payload="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-watchdog-m15.yml/runs?branch=main&per_page=100")"
+            state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; rs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS Watchdog M15" and r.get("path")==".github/workflows/forexai-g13-oos-watchdog-m15.yml" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; r=max(rs,key=lambda x:int(x.get("id",0))) if rs else None; print("NOT_STARTED|" if r is None else (("TERMINAL|"+str(r["id"])+"|"+str(r.get("conclusion") or "")) if r.get("status")=="completed" else ("PENDING|"+str(r["id"])+"|"+str(r.get("status") or ""))))')"
+            case "$state" in
+              TERMINAL\|*)
+                watchdog_run_id="$(cut -d'|' -f2 <<< "$state")"
+                watchdog_conclusion="$(cut -d'|' -f3 <<< "$state")"
+                echo "G13_DIAGNOSTIC_WATCHDOG_TERMINAL run=$watchdog_run_id conclusion=$watchdog_conclusion SHA=$expected"
+                break
+                ;;
+              PENDING\|*)
+                echo "G13_DIAGNOSTIC_WAIT_FOR_WATCHDOG attempt=$attempt/240 state=$state"
+                ;;
+              NOT_STARTED\|*)
+                echo "G13_DIAGNOSTIC_WAIT_FOR_WATCHDOG_REGISTRATION attempt=$attempt/240 SHA=$expected"
+                ;;
+            esac
+            sleep 15
+          done
+          [[ -n "$watchdog_run_id" ]] || {
+            echo "G13_DIAGNOSTIC_OFFICIAL_WATCHDOG_NOT_TERMINAL"
+            exit 1
+          }
+
+          oos_run_id="none"
+          oos_conclusion="none"
+          for attempt in $(seq 1 240); do
+            current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+            [[ "$current_main" == "$expected" ]] || {
+              echo "G13_DIAGNOSTIC_STALE_MAIN_WHILE_WAITING_FOR_OOS current=$current_main expected=$expected"
+              exit 1
+            }
+            payload="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-m15-current-v2.yml/runs?branch=main&per_page=100")"
+            state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; rs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS M15 Current V2" and r.get("path")==".github/workflows/forexai-g13-oos-m15-current-v2.yml" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; active=[r for r in rs if r.get("status") in {"queued","in_progress","waiting","requested","pending"}]; r=max(active,key=lambda x:int(x.get("id",0))) if active else (max(rs,key=lambda x:int(x.get("id",0))) if rs else None); print("ACTIVE|"+str(r["id"])+"|"+str(r.get("status") or "") if r and r.get("status")!="completed" else ("TERMINAL|"+str(r["id"])+"|"+str(r.get("conclusion") or "") if r else "CLEAR|none|none"))')"
+            case "$state" in
+              ACTIVE\|*)
+                echo "G13_DIAGNOSTIC_WAIT_FOR_OOS_TERMINAL attempt=$attempt/240 state=$state"
+                ;;
+              TERMINAL\|*)
+                oos_run_id="$(cut -d'|' -f2 <<< "$state")"
+                oos_conclusion="$(cut -d'|' -f3 <<< "$state")"
+                echo "G13_DIAGNOSTIC_OOS_TERMINAL run=$oos_run_id conclusion=$oos_conclusion"
+                break
+                ;;
+              CLEAR\|*)
+                echo "G13_DIAGNOSTIC_NO_OOS_RUN_FOR_SHA=$expected"
+                break
+                ;;
+            esac
+            sleep 15
+          done
+          [[ "$oos_run_id" != "none" || "$watchdog_conclusion" != "success" ]] || {
+            echo "G13_DIAGNOSTIC_WATCHDOG_SUCCESS_WITHOUT_OOS_RUN"
+            exit 1
+          }
+          current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          [[ "$current_main" == "$expected" ]] || {
+            echo "G13_DIAGNOSTIC_MAIN_MOVED_BEFORE_INGEST current=$current_main expected=$expected"
+            exit 1
+          }
+          echo "G13_WATCHDOG_RUN_ID=$watchdog_run_id" >> "$GITHUB_ENV"
+          echo "G13_WATCHDOG_CONCLUSION=$watchdog_conclusion" >> "$GITHUB_ENV"
+          echo "G13_OOS_RUN_ID=$oos_run_id" >> "$GITHUB_ENV"
+          echo "G13_OOS_CONCLUSION=$oos_conclusion" >> "$GITHUB_ENV"
+          echo "G13_DIAGNOSTIC_PRE_INGEST_GATES_VERIFIED=true SHA=$expected"
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -107,6 +192,10 @@ jobs:
             "status":"DIAGNOSTIC_ONLY",
             "workflow_run_id":int(os.environ["GITHUB_RUN_ID"]),
             "head_sha":os.environ["GITHUB_SHA"],
+            "official_g13_watchdog_run_id":int(os.environ["G13_WATCHDOG_RUN_ID"]),
+            "official_g13_watchdog_conclusion":os.environ["G13_WATCHDOG_CONCLUSION"],
+            "official_g13_oos_run_id":None if os.environ["G13_OOS_RUN_ID"]=="none" else int(os.environ["G13_OOS_RUN_ID"]),
+            "official_g13_oos_conclusion":os.environ["G13_OOS_CONCLUSION"],
             "bundle_sha256":hashlib.sha256(bundle.read_bytes()).hexdigest(),
             "validation_sha256":hashlib.sha256(Path("artifacts/g13-validation-m15.json").read_bytes()).hexdigest(),
             "handoff_sha256":hashlib.sha256(Path("artifacts/g13-candidate-handoff-m15.json").read_bytes()).hexdigest(),
