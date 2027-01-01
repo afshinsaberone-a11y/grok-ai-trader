@@ -53,7 +53,11 @@ def _candidate():
         "rr": 1.5, "rsi_high": 70, "rsi_low": 30, "side": "short",
     }
     raw = json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return {"candidate_id": 7, "params": params, "config_hash": hashlib.sha256(raw).hexdigest()}
+    return {
+        "candidate_id": 7, "params": params, "config_hash": hashlib.sha256(raw).hexdigest(),
+        "validation_pass": True, "selection_frozen": True,
+        "oos_optimization_allowed": False,
+    }
 
 
 def _bundle(tmp_path: Path):
@@ -261,7 +265,8 @@ def test_validation_handoff_must_bind_run_and_validation_report(tmp_path: Path):
     report_path = tmp_path / "validation.json"
     handoff_path = tmp_path / "handoff.json"
     report = {
-        "real_data_only": True, "symbol": "EURUSD", "timeframe": "M15",
+        "real_data_only": True, "data_sha256": sha256_file(paths[2]),
+        "symbol": "EURUSD", "timeframe": "M15",
         "oos_evaluated": False, "champion": None, "validation_qualified_count": 1,
         "candidates": [{**_candidate(), "validation_pass": True}],
     }
@@ -323,7 +328,8 @@ def test_lineage_envelope_rejects_artifact_from_another_run(tmp_path: Path):
         json.dumps(candidate_params, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     report = {
-        "real_data_only": True, "symbol": "EURUSD", "timeframe": "M15",
+        "real_data_only": True, "data_sha256": sha256_file(paths[2]),
+        "symbol": "EURUSD", "timeframe": "M15",
         "oos_evaluated": False, "champion": None, "validation_qualified_count": 1,
         "candidates": [{"candidate_id": 7, "params": candidate_params, "validation_pass": True}],
     }
@@ -369,7 +375,8 @@ def test_handoff_from_another_validation_run_is_rejected(tmp_path: Path):
     report_path = tmp_path / "validation.json"
     handoff_path = tmp_path / "handoff.json"
     report_path.write_text(json.dumps({
-        "real_data_only": True, "symbol": "EURUSD", "timeframe": "M15",
+        "real_data_only": True, "data_sha256": sha256_file(paths[2]),
+        "symbol": "EURUSD", "timeframe": "M15",
         "oos_evaluated": False, "champion": None, "validation_qualified_count": 1,
         "candidates": [{**_candidate(), "validation_pass": True}],
     }), encoding="utf-8")
