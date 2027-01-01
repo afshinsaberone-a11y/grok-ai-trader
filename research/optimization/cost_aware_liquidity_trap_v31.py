@@ -240,7 +240,7 @@ def metrics(rs: list[float], holds: list[int], spread: float, slippage: float) -
             "avg_hold_bars":round(float(np.mean(holds)),2) if holds else 0.0,
             "assumed_bid_ask_spread_pips":float(spread),"slippage_pips_per_fill":float(slippage),
             "round_trip_cost_pips":round(spread+2.0*slippage,4),
-            "execution_model":"histdata_bid_ohlc_spread_once_adverse_slippage_each_fill_short_triggers_on_ask_stop_first"}
+            "execution_model":"bid_ohlc_assumed_spread_once_adverse_slippage_each_fill_short_triggers_on_ask_stop_first"}
 
 
 def backtest(d: pd.DataFrame, events: dict[str,np.ndarray], params: dict[str,Any], *,
@@ -370,10 +370,26 @@ def discover(d: pd.DataFrame, *, spread_pips: float=0.5, slippage_pips: float=0.
         reasons=_validation_reasons(base,stress)
         validated.append({**item,"validation_2025":base,"validation_2025_stress":stress,
                           "validation_pass":not reasons,"validation_rejection_reasons":reasons})
+    validation_by_candidate={int(x["candidate"]):x for x in validated}
+    family_summary=[]
+    for family in SETUP_FAMILIES:
+        family_items=[x for x in results if x["params"]["setup"]==family]
+        family_qualified=[x for x in family_items if x["pre_oos_pass"]]
+        family_shortlisted=[x for x in finalists if x["params"]["setup"]==family]
+        family_validated=[validation_by_candidate[int(x["candidate"])] for x in family_shortlisted]
+        family_summary.append({
+            "setup_family":family,
+            "candidate_combinations":len(family_items),
+            "pre_oos_qualified_count":len(family_qualified),
+            "pre_oos_shortlist_count":len(family_shortlisted),
+            "validation_evaluated_count":len(family_validated),
+            "validation_qualified_count":sum(bool(x["validation_pass"]) for x in family_validated),
+        })
     return {"candidate_total":len(results),"pre_oos_qualified_count":len(qualified),
             "pre_oos_shortlist_count":len(finalists),
             "validation_qualified_count":sum(x["validation_pass"] for x in validated),"champion":None,
             "top_20_diagnostics":results[:TOP_DIAGNOSTICS],"validated_candidates":validated,
+            "family_summary":family_summary,
             "pool_families":list(POOL_FAMILIES),"setup_families":list(SETUP_FAMILIES),
             "discovery_years":list(PRE_OOS_YEARS),"validation_year":2025,"oos_years_loaded":[],
             "pre_oos_shortlisting_performed":True,"final_champion_selected":False,
