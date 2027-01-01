@@ -96,7 +96,7 @@ def test_backtest_costs_and_entry_exit_equivalence():
     assert result["round_trip_cost_pips"]==pytest.approx(0.9)
     assert result["assumed_bid_ask_spread_pips"]==pytest.approx(0.5)
     assert result["slippage_pips_per_fill"]==pytest.approx(0.2)
-    assert result["execution_model"]=="histdata_bid_ohlc_spread_once_adverse_slippage_each_fill_short_triggers_on_ask_stop_first"
+    assert result["execution_model"]=="bid_ohlc_assumed_spread_once_adverse_slippage_each_fill_short_triggers_on_ask_stop_first"
 
 def test_manifest_binds_file_bytes_and_rejects_tampering(tmp_path: Path):
     path=tmp_path/"m5.csv"; idx=pd.date_range("2025-01-01",periods=2,freq="5min",tz="UTC")
@@ -180,6 +180,14 @@ def test_discover_distinguishes_pre_oos_shortlisting_from_final_selection(monkey
     assert result["pre_oos_qualified_count"] == 384
     assert result["pre_oos_shortlist_count"] == 50
     assert result["validation_qualified_count"] == 50
+    assert len(result["family_summary"]) == 4
+    assert {x["setup_family"] for x in result["family_summary"]} == {
+        "sweep_reclaim", "sweep_mss", "failed_breakout", "breakout_continuation"
+    }
+    assert all(x["candidate_combinations"] == 96 for x in result["family_summary"])
+    assert sum(x["pre_oos_qualified_count"] for x in result["family_summary"]) == 384
+    assert sum(x["validation_evaluated_count"] for x in result["family_summary"]) == 50
+    assert sum(x["validation_qualified_count"] for x in result["family_summary"]) == 50
 
 
 
