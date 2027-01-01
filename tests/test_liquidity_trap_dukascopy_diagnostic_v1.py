@@ -109,7 +109,7 @@ def test_m5_bundle_preserves_parent_hash_and_diagnostic_only_policy(tmp_path: Pa
     assert bundle["ea_generation_allowed"] is False
     assert bundle["demo_trading_allowed"] is False
     assert bundle["live_trading_allowed"] is False
-    assert json.loads(bundle_path.read_text(encoding="utf-8")) == bundle
+    assert json.loads(bundle_path.read_text(encoding="utf-8")) == json.loads(json.dumps(bundle))
 
 
 def test_m5_bundle_rejects_unbound_parent_hash_after_tampering(tmp_path: Path):
