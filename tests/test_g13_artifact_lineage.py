@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from research.real_data.g13_artifact_lineage import (
     G13LineageError,
     build_validation_lineage_envelope,
     verify_validation_artifact,
+    verify_validation_artifact_archive,
     verify_validation_run,
     verify_dukascopy_pre_oos_bundle,
 )
@@ -188,6 +190,28 @@ def test_validation_artifact_rejects_wrong_run_or_metadata(patch: dict, error: s
             expected_run_id=71001, expected_branch="main",
             expected_head_sha="a" * 40, expected_repository_id=1328495292,
         )
+
+
+def test_validation_artifact_archive_bytes_match_github_digest(tmp_path: Path):
+    member = tmp_path / "validation.json"
+    member.write_text('{"status":"VERIFIED"}', encoding="utf-8")
+    archive = tmp_path / "validation-artifact.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
+        zipped.write(member, arcname="artifacts/g13-validation-m15.json")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    binding = {"artifact_id": 81001, "artifact_digest_sha256": digest}
+    result = verify_validation_artifact_archive(archive, artifact_binding=binding)
+    assert result["archive_sha256"] == digest
+    assert result["member_count"] == 1
+
+
+def test_validation_artifact_archive_rejects_digest_mismatch(tmp_path: Path):
+    archive = tmp_path / "validation-artifact.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("report.json", "{}")
+    binding = {"artifact_id": 81001, "artifact_digest_sha256": "f" * 64}
+    with pytest.raises(G13LineageError, match="ARTIFACT_ARCHIVE_DIGEST_MISMATCH"):
+        verify_validation_artifact_archive(archive, artifact_binding=binding)
 
 
 def test_dukascopy_bundle_rechecks_parent_child_hashes_and_holdout(tmp_path: Path):
