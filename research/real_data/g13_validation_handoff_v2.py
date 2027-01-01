@@ -137,6 +137,9 @@ def build_v2_handoff(
     except G13LineageError as exc:
         raise G13HandoffV2Error(f"G13_HANDOFF_DUKASCOPY_BUNDLE_INVALID:{exc}") from exc
 
+    _require(report.get("data_sha256") == bundle_binding["m15_data_sha256"],
+             "G13_HANDOFF_VALIDATION_DATA_HASH_MISMATCH")
+
     policy = legacy.get("handoff_policy", {})
     _require(policy.get("validation_must_approve") is True
              and policy.get("robustness_may_not_select") is True
