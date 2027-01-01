@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -128,6 +129,37 @@ def verify_validation_artifact(
         "branch": source_run["head_branch"],
         "head_sha": str(source_run["head_sha"]).lower(),
         "repository_id": int(source_run["repository_id"]),
+    }
+
+
+def verify_validation_artifact_archive(
+    archive_path: str | Path,
+    *,
+    artifact_binding: dict[str, Any],
+) -> dict[str, Any]:
+    """Verify downloaded ZIP bytes against GitHub's artifact digest metadata."""
+    archive = Path(archive_path)
+    _require(archive.is_file() and archive.stat().st_size > 0,
+             "G13_LINEAGE_ARTIFACT_ARCHIVE_MISSING")
+    expected = _sha256(
+        artifact_binding.get("artifact_digest_sha256"),
+        "G13_LINEAGE_ARTIFACT_ARCHIVE_EXPECTED_DIGEST_INVALID",
+    )
+    actual = _file_sha256(archive)
+    _require(actual == expected, "G13_LINEAGE_ARTIFACT_ARCHIVE_DIGEST_MISMATCH")
+    try:
+        with zipfile.ZipFile(archive) as zipped:
+            _require(zipped.testzip() is None, "G13_LINEAGE_ARTIFACT_ARCHIVE_CORRUPT")
+            members = zipped.namelist()
+            _require(bool(members), "G13_LINEAGE_ARTIFACT_ARCHIVE_EMPTY")
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise G13LineageError("G13_LINEAGE_ARTIFACT_ARCHIVE_INVALID_ZIP") from exc
+    return {
+        "archive_sha256": actual,
+        "artifact_id": int(artifact_binding["artifact_id"]),
+        "artifact_digest_sha256": expected,
+        "member_count": len(members),
+        "size_in_bytes": archive.stat().st_size,
     }
 
 
