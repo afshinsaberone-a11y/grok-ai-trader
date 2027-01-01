@@ -263,6 +263,11 @@ def verify_dukascopy_pre_oos_bundle(
     }
 
 
+def _canonical_config_hash(params: dict[str, Any]) -> str:
+    raw = json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def build_validation_lineage_envelope(
     *,
     run_binding: dict[str, Any],
@@ -312,6 +317,26 @@ def build_validation_lineage_envelope(
     _require(isinstance(candidates, list)
              and len(candidates) == int(report.get("validation_qualified_count", -1)),
              "G13_LINEAGE_HANDOFF_CANDIDATE_COUNT_MISMATCH")
+    report_candidates = [
+        item for item in report.get("candidates", [])
+        if item.get("validation_pass") is True
+    ]
+    _require(len(report_candidates) == len(candidates),
+             "G13_LINEAGE_VALIDATION_CANDIDATE_COUNT_MISMATCH")
+    report_by_id = {int(item["candidate_id"]): item for item in report_candidates}
+    candidate_ids = [int(item.get("candidate_id", -1)) for item in candidates]
+    _require(len(set(candidate_ids)) == len(candidate_ids) and all(x > 0 for x in candidate_ids),
+             "G13_LINEAGE_HANDOFF_CANDIDATE_IDS_INVALID")
+    for item in candidates:
+        candidate_id = int(item["candidate_id"])
+        source = report_by_id.get(candidate_id)
+        _require(source is not None, "G13_LINEAGE_HANDOFF_CANDIDATE_NOT_IN_VALIDATION")
+        params = item.get("params")
+        _require(isinstance(params, dict) and params == source.get("params"),
+                 "G13_LINEAGE_HANDOFF_PARAMS_MISMATCH")
+        config_hash = _sha256(item.get("config_hash"), "G13_LINEAGE_CONFIG_HASH_INVALID")
+        _require(config_hash == _canonical_config_hash(params),
+                 "G13_LINEAGE_HANDOFF_CONFIG_HASH_MISMATCH")
 
     return {
         "schema_version": "forexai.g13.validation_lineage.v1",
