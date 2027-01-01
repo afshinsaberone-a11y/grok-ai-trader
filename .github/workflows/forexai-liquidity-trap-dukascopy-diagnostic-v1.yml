@@ -26,7 +26,7 @@ jobs:
   diagnostic:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 360
     env:
       START: "2022-01-01"
       END: "2026-01-01"
