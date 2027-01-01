@@ -134,3 +134,11 @@ def test_diagnostic_workflow_is_manual_real_dukascopy_and_pre_oos_only():
     assert "2026-01-01" in content
     assert "g13-validation-m15.json" in content
     assert "g13-robustness-m15.json" in content
+    assert "Require exact-SHA official G13 chain terminal before market-data download" in content
+    assert content.index("Require exact-SHA official G13 chain terminal before market-data download") < content.index("Download and validate real Dukascopy EURUSD M1")
+    assert "forexai-g13-oos-watchdog-m15.yml" in content
+    assert "forexai-g13-oos-m15-current-v2.yml" in content
+    assert "cancel-in-progress: true" in content
+    assert "G13_DIAGNOSTIC_PRE_INGEST_GATES_VERIFIED" in content
+    assert "official_g13_watchdog_run_id" in content
+    assert "official_g13_oos_run_id" in content
