@@ -63,6 +63,15 @@ def test_verify_m1_rejects_histdata_source_even_with_valid_hash(tmp_path: Path):
         verify_m1_input(data_path, manifest_path)
 
 
+def test_verify_m1_accepts_ingestors_exact_mixed_dukascopy_bid_label(tmp_path: Path):
+    data_path, manifest_path = _write_m1_fixture(
+        tmp_path,
+        source="Dukascopy real EURUSD M1 (JETTA JSON + legacy BI5 fallback)",
+    )
+    _raw, provenance = verify_m1_input(data_path, manifest_path)
+    assert provenance["price_basis"] == "BID"
+
+
 def test_verify_m1_rejects_subminute_timestamps(tmp_path: Path):
     data_path, manifest_path = _write_m1_fixture(tmp_path, offset_seconds=30)
     with pytest.raises(RuntimeError, match="M1_NOT_MINUTE_ALIGNED"):
