@@ -1,0 +1,242 @@
+name: ForexAI Liquidity Trap Dukascopy Diagnostic v1
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/forexai-liquidity-trap-dukascopy-diagnostic-v1.yml"
+      - "research/optimization/cost_aware_liquidity_trap_v31.py"
+      - "research/optimization/liquidity_trap_dukascopy_diagnostic_v1.py"
+      - "research/real_data/dukascopy_ingest.py"
+      - "research/real_data/normalizer.py"
+      - "research/real_data/validator.py"
+      - "research/real_data/manifest.py"
+      - "tests/test_cost_aware_liquidity_trap_v31.py"
+      - "tests/test_liquidity_trap_dukascopy_diagnostic_v1.py"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: forexai-liquidity-trap-dukascopy-diagnostic-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  diagnostic:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      START: "2022-01-01"
+      END: "2026-01-01"
+    steps:
+      - name: Checkout exact main SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Require exact-SHA official G13 chain and OOS quiescence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$GITHUB_SHA"
+          current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          [[ "$current_main" == "$expected" ]] || {
+            echo "LIQUIDITY_TRAP_DIAGNOSTIC_STALE_MAIN expected=$expected current=$current_main"
+            exit 1
+          }
+
+          watchdog_run_id=""
+          watchdog_conclusion=""
+          for attempt in $(seq 1 60); do
+            payload="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-watchdog-m15.yml/runs?branch=main&per_page=100")"
+            state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; rs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS Watchdog M15" and r.get("path")==".github/workflows/forexai-g13-oos-watchdog-m15.yml" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; r=max(rs,key=lambda x:int(x.get("id",0))) if rs else None; print("NOT_STARTED|" if r is None else (("TERMINAL|"+str(r["id"])+"|"+str(r.get("conclusion") or "")) if r.get("status")=="completed" else ("PENDING|"+str(r["id"])+"|"+str(r.get("status") or ""))))')"
+            case "$state" in
+              TERMINAL\|*)
+                watchdog_run_id="$(cut -d'|' -f2 <<< "$state")"
+                watchdog_conclusion="$(cut -d'|' -f3 <<< "$state")"
+                echo "LIQUIDITY_TRAP_G13_WATCHDOG_TERMINAL run=$watchdog_run_id conclusion=$watchdog_conclusion SHA=$expected"
+                break
+                ;;
+              *)
+                echo "LIQUIDITY_TRAP_WAIT_G13_WATCHDOG attempt=$attempt/60 state=$state"
+                sleep 15
+                ;;
+            esac
+          done
+          [[ -n "$watchdog_run_id" ]] || {
+            echo "LIQUIDITY_TRAP_G13_WATCHDOG_NOT_TERMINAL"
+            exit 1
+          }
+
+          oos_run_id="none"
+          oos_conclusion="none"
+          oos_clear=false
+          for attempt in $(seq 1 60); do
+            current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+            [[ "$current_main" == "$expected" ]] || {
+              echo "LIQUIDITY_TRAP_MAIN_MOVED_WHILE_WAITING_FOR_OOS expected=$expected current=$current_main"
+              exit 1
+            }
+            payload="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/forexai-g13-oos-m15-current-v2.yml/runs?branch=main&per_page=100")"
+            state="$(printf '%s' "$payload" | EXPECTED_SHA="$expected" python -c 'import json,os,sys; sha=os.environ["EXPECTED_SHA"]; rs=[r for r in json.load(sys.stdin).get("workflow_runs",[]) if r.get("name")=="ForexAI G13 OOS M15 Current V2" and r.get("path")==".github/workflows/forexai-g13-oos-m15-current-v2.yml" and r.get("head_branch")=="main" and r.get("head_sha")==sha]; active=[r for r in rs if r.get("status") in {"queued","in_progress","waiting","requested","pending"}]; r=max(active,key=lambda x:int(x.get("id",0))) if active else (max(rs,key=lambda x:int(x.get("id",0))) if rs else None); print(("ACTIVE|"+str(r["id"])+"|"+str(r.get("status") or "")) if r and r.get("status")!="completed" else (("TERMINAL|"+str(r["id"])+"|"+str(r.get("conclusion") or "")) if r else "CLEAR|none|none"))')"
+            case "$state" in
+              ACTIVE\|*)
+                echo "LIQUIDITY_TRAP_WAIT_G13_OOS attempt=$attempt/60 state=$state"
+                sleep 15
+                ;;
+              TERMINAL\|*)
+                oos_run_id="$(cut -d'|' -f2 <<< "$state")"
+                oos_conclusion="$(cut -d'|' -f3 <<< "$state")"
+                oos_clear=true
+                echo "LIQUIDITY_TRAP_G13_OOS_TERMINAL run=$oos_run_id conclusion=$oos_conclusion"
+                break
+                ;;
+              CLEAR\|*)
+                oos_clear=true
+                echo "LIQUIDITY_TRAP_NO_EXACT_SHA_OOS_RUN"
+                break
+                ;;
+            esac
+          done
+          [[ "$oos_clear" == "true" ]] || {
+            echo "LIQUIDITY_TRAP_G13_OOS_STILL_ACTIVE_OR_UNRESOLVED"
+            exit 1
+          }
+          [[ "$watchdog_conclusion" != "success" || "$oos_run_id" != "none" ]] || {
+            echo "LIQUIDITY_TRAP_WATCHDOG_SUCCESS_WITHOUT_OOS_RUN"
+            exit 1
+          }
+          current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          [[ "$current_main" == "$expected" ]] || {
+            echo "LIQUIDITY_TRAP_MAIN_MOVED_BEFORE_INGEST expected=$expected current=$current_main"
+            exit 1
+          }
+          {
+            echo "G13_WATCHDOG_RUN_ID=$watchdog_run_id"
+            echo "G13_WATCHDOG_CONCLUSION=$watchdog_conclusion"
+            echo "G13_OOS_RUN_ID=$oos_run_id"
+            echo "G13_OOS_CONCLUSION=$oos_conclusion"
+          } >> "$GITHUB_ENV"
+          echo "LIQUIDITY_TRAP_G13_PRE_INGEST_GATES_VERIFIED=true SHA=$expected"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Restore reusable real Dukascopy M1 cache
+        id: dukascopy_cache_restore
+        uses: actions/cache/restore@v4
+        with:
+          path: data/real/raw/EURUSD/m1
+          key: dukascopy-eurusd-m1-v1-${{ github.run_id }}
+          restore-keys: |
+            dukascopy-eurusd-m1-v1-
+
+      - name: Download and validate real Dukascopy EURUSD M1
+        run: |
+          set -euo pipefail
+          python -m research.real_data.dukascopy_ingest \
+            --symbol EURUSD --timeframe M1 \
+            --start "$START" --end "$END" \
+            --output data/real --validate --manifest \
+            --timeout 60 --retries 8 --workers 4 --batch-size 5 --batch-pause 2
+          test -s data/real/normalized/EURUSD_M1_20220101_20251231.csv
+          test -s data/real/normalized/EURUSD_M1_20220101_20251231.manifest.json
+
+      - name: Record exact official G13 gate context
+        run: |
+          mkdir -p artifacts
+          python - <<'PY'
+          import json, os
+          payload = {
+              "schema_version": "forexai.liquidity_trap.g13_gate_context.v1",
+              "main_sha": os.environ["GITHUB_SHA"],
+              "watchdog_run_id": int(os.environ["G13_WATCHDOG_RUN_ID"]),
+              "watchdog_conclusion": os.environ["G13_WATCHDOG_CONCLUSION"],
+              "oos_run_id": None if os.environ["G13_OOS_RUN_ID"] == "none" else int(os.environ["G13_OOS_RUN_ID"]),
+              "oos_conclusion": os.environ["G13_OOS_CONCLUSION"],
+              "histdata_status": "HOLD",
+              "liquidity_trap_execution_status": "DIAGNOSTIC_ONLY",
+              "official_oos_evaluated_by_this_workflow": False,
+              "promotion_allowed": False,
+              "ea_generation_allowed": False,
+              "demo_trading_allowed": False,
+              "live_trading_allowed": False,
+          }
+          with open("artifacts/g13-gate-context.json", "w", encoding="utf-8") as handle:
+              json.dump(payload, handle, indent=2, sort_keys=True)
+              handle.write("\n")
+          print("LIQUIDITY_TRAP_G13_GATE_CONTEXT", payload)
+          PY
+
+      - name: Build strict real M5 and run all four v31 setup families
+        run: |
+          set -euo pipefail
+          python -m research.optimization.liquidity_trap_dukascopy_diagnostic_v1 \
+            --m1-data data/real/normalized/EURUSD_M1_20220101_20251231.csv \
+            --m1-manifest data/real/normalized/EURUSD_M1_20220101_20251231.manifest.json \
+            --m5-data data/real/normalized/EURUSD_M5_20220101_20251231.csv \
+            --m5-manifest data/real/normalized/EURUSD_M5_20220101_20251231.manifest.json \
+            --bundle artifacts/liquidity-trap-dukascopy-m5-bundle.json \
+            --output artifacts/liquidity-trap-dukascopy-diagnostic-v1.json \
+            --source-run-id "$GITHUB_RUN_ID" \
+            --source-head-sha "$GITHUB_SHA"
+
+      - name: Reverify main SHA and diagnostic-only policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          [[ "$current_main" == "$GITHUB_SHA" ]] || {
+            echo "LIQUIDITY_TRAP_MAIN_MOVED_DURING_RESEARCH expected=$GITHUB_SHA current=$current_main"
+            exit 1
+          }
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("artifacts/liquidity-trap-dukascopy-diagnostic-v1.json").read_text(encoding="utf-8"))
+          bundle = json.loads(Path("artifacts/liquidity-trap-dukascopy-m5-bundle.json").read_text(encoding="utf-8"))
+          assert report["status"] == "DIAGNOSTIC_ONLY"
+          assert bundle["diagnostic_status"] == "DIAGNOSTIC_ONLY"
+          assert report["oos_policy"]["loaded"] is False
+          assert report["champion"] is None
+          assert report["promotion_performed"] is False
+          assert report["ea_generation_allowed"] is False
+          assert report["demo_trading_allowed"] is False
+          assert report["live_trading_allowed"] is False
+          assert len(report["strategy_families"]) == 4
+          assert sum(x["candidate_combinations"] for x in report["strategy_families"]) == 384
+          print("LIQUIDITY_TRAP_DIAGNOSTIC_ONLY_POLICY_VERIFIED")
+          PY
+
+      - name: Save reusable real Dukascopy M1 cache
+        if: always() && steps.dukascopy_cache_restore.outcome == 'success' && hashFiles('data/real/raw/EURUSD/m1/**') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: data/real/raw/EURUSD/m1
+          key: dukascopy-eurusd-m1-v1-${{ github.run_id }}
+
+      - name: Upload real-data liquidity diagnostic evidence
+        if: always() && hashFiles('artifacts/liquidity-trap-dukascopy-diagnostic-v1.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: forexai-liquidity-trap-dukascopy-diagnostic-v1
+          path: |
+            data/real/normalized/EURUSD_M1_20220101_20251231.csv
+            data/real/normalized/EURUSD_M1_20220101_20251231.manifest.json
+            data/real/raw/EURUSD/m1/**
+            data/real/normalized/EURUSD_M5_20220101_20251231.csv
+            data/real/normalized/EURUSD_M5_20220101_20251231.manifest.json
+            artifacts/g13-gate-context.json
+            artifacts/liquidity-trap-dukascopy-m5-bundle.json
+            artifacts/liquidity-trap-dukascopy-diagnostic-v1.json
+          if-no-files-found: error
