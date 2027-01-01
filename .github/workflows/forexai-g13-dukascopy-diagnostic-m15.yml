@@ -68,6 +68,7 @@ jobs:
 
           oos_run_id="none"
           oos_conclusion="none"
+          oos_clear=false
           for attempt in $(seq 1 240); do
             current_main="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
             [[ "$current_main" == "$expected" ]] || {
@@ -84,15 +85,21 @@ jobs:
                 oos_run_id="$(cut -d'|' -f2 <<< "$state")"
                 oos_conclusion="$(cut -d'|' -f3 <<< "$state")"
                 echo "G13_DIAGNOSTIC_OOS_TERMINAL run=$oos_run_id conclusion=$oos_conclusion"
+                oos_clear=true
                 break
                 ;;
               CLEAR\|*)
                 echo "G13_DIAGNOSTIC_NO_OOS_RUN_FOR_SHA=$expected"
+                oos_clear=true
                 break
                 ;;
             esac
             sleep 15
           done
+          [[ "$oos_clear" == "true" ]] || {
+            echo "G13_DIAGNOSTIC_OOS_NOT_TERMINAL_AFTER_WAIT"
+            exit 1
+          }
           [[ "$oos_run_id" != "none" || "$watchdog_conclusion" != "success" ]] || {
             echo "G13_DIAGNOSTIC_WATCHDOG_SUCCESS_WITHOUT_OOS_RUN"
             exit 1
