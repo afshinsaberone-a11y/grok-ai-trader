@@ -1,6 +1,11 @@
 name: ForexAI G13 Dukascopy Pre-OOS Diagnostic M15
 
 on:
+  push:
+    branches:
+      - research/g13-dukascopy-diagnostic-20270101
+    paths:
+      - ".github/workflows/forexai-g13-dukascopy-diagnostic-m15.yml"
   workflow_dispatch:
 
 permissions:
