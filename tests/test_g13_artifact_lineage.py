@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from research.real_data.g13_lineage import (
+from research.real_data.g13_artifact_lineage import (
     G13LineageError,
     build_validation_lineage_envelope,
     verify_validation_artifact,
