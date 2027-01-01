@@ -16,6 +16,7 @@ on:
     # edits remain manually dispatchable and do not recursively trigger a chain.
     paths:
       - ".github/workflows/forexai-g13-*.yml"
+      - ".github/workflows/forexai-liquidity-trap-dukascopy-diagnostic-v1.yml"
       - "!.github/workflows/forexai-g13-oos-watchdog-m15.yml"
       - "research/optimization/g13_*.py"
       - "research/optimization/rsi_divergence_discovery_g13.py"
